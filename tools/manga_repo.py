@@ -14,7 +14,7 @@ PAGES = {1: 5, 2: 4, 3: 3, 4: 12, 5: 1}
 # fallos que se repiten en las apps de este tipo. 7 y 8 tienen las mismas páginas; 9, ninguna
 MORE = {6: 'Cortada', 7: 'Aviso uno', 8: 'Aviso dos', 9: 'Vacío'}
 PAGES |= {6: 3, 7: 1, 8: 1, 9: 0}
-CONTROL = {'cortada': False, 'falla': False, 'robot': False, 'caida': False, 'version': False, 'retirada': False}  # version: ofrece la siguiente; retirada: el repositorio ya no la tiene
+CONTROL = {'cortada': False, 'tortuga': False, 'falla': False, 'robot': False, 'caida': False, 'version': False, 'retirada': False}  # version: ofrece la siguiente; retirada: el repositorio ya no la tiene
 ASKED = []  # páginas pedidas, para saber qué se adelanta
 
 
@@ -63,7 +63,7 @@ class H(http.server.BaseHTTPRequestHandler):
             c, n = int(m[1]), int(m[2])
             ASKED.append(f'{c}/{n}')
             if c == 4:
-                time.sleep(1.5)
+                time.sleep(8 if CONTROL['tortuga'] else 1.5)
             if c == 2 and n == 2 and CONTROL['falla']:
                 return self.send_error(500)
             body = halves() if c == 1 and n == 3 else png(c * 7 + n, 300, 9000) if c == 5 else png(c * 7 + n)
