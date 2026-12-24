@@ -93,6 +93,9 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
   repaso propio con FSRS solo si se echa en falta. Japonés en manga: tocar un bocadillo, leerlo y buscarlo. Partir de Yomihon (Apache 2.0:
   `FastOcrEngine`, `JapaneseDeinflector`, diccionarios Yomitan) con los modelos `mocr_2025` de `bluolightning/manga-ocr-tflite` (unos 80 MB, descarga aparte con huella fijada).
   Antes de nada, medir aciertos, tiempo y batería en la tablet. JMdict en español es mucho más pequeño que en inglés.
+- **Idea investigada el 2026-12-24, sin decidir y sin empezar:** ayuda para elegir extensiones. No existe un top fiable de extensiones, solo de webs, y enlazar uno de fábrica
+  rompería la regla de no sugerir fuentes (Mihon tampoco lo hace). Propuesto: un enlace que ponga cada usuario en Ajustes, vacío de fábrica, y ordenar las fuentes instaladas
+  por lo que se usan, tardan y fallan, medido solo en el dispositivo.
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
 - **PC, para igualar a Android 0.6** (sin prisa): documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
