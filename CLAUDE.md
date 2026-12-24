@@ -104,6 +104,11 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
   iba y revisarlo después: nada se cambia sin que lo acepte el usuario. Lo mismo para buscar capítulos en toda la lista, descargar y AniList (`manga.step`), que ya siguen dentro de la app
   pero sin notificación, y para cambiar de fuente varios (`ui/ComparaUi.kt`). Un solo sitio para todas: trabajo de WorkManager en primer plano (`setForeground`, tipo `dataSync` y sus permisos).
   La notificación nunca dice un título oculto; sin permiso de avisos, el progreso se ve dentro de la app.
+- **Error visto por el usuario el 2026-12-24, lo primero de la próxima versión (Android):** en «Formatos» sale lo que se ocultó. Leído en el código, sin reproducir todavía:
+  1) `formats` y `folders` (`SECTIONS` en `ui/App.kt`; igual en `sections.js` del PC) no quitan capítulos de manga ni documentos, como sí hacen `authors` y `series`.
+  2) Lo oculto se filtra en `shown` (`ui/Estado.kt`) por el manga de cada libro, y hay huecos: `unfollow` llama a `here.leave` antes de `keepHidden`, así que los capítulos del
+  dispositivo de un manga oculto cambian de dueño sin la marca `priv`; en `settle` pasa igual con los que no encuentran su capítulo.
+  Arreglar los dos y añadir una prueba que oculte y recorra todas las secciones, Citas y el buscador incluidos.
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
 - **PC, para igualar a Android 0.6** (sin prisa): documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
