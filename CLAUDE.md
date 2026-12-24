@@ -88,6 +88,7 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 - El fondo del libro es transparente y la trama se pinta en `#reader`; `color-scheme` debe coincidir o la tapa.
 
 ## Pendiente
+- **Sin descargas públicas todavía** (decidido el 2026-12-24): se publicarán versiones cuando la de PC iguale a la de Android y las dos sean estables.
 - **Idea investigada el 2026-12-24 y sin decidir:** aprender idiomas (solo Android). Guardar la frase de cada palabra y enviarla a AnkiDroid (su API, opcional);
   repaso propio con FSRS solo si se echa en falta. Japonés en manga: tocar un bocadillo, leerlo y buscarlo. Partir de Yomihon (Apache 2.0:
   `FastOcrEngine`, `JapaneseDeinflector`, diccionarios Yomitan) con los modelos `mocr_2025` de `bluolightning/manga-ocr-tflite` (unos 80 MB, descarga aparte con huella fijada).
