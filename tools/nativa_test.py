@@ -650,19 +650,19 @@ def fresh(seed):
     ok('Capítulo 1.cbz' in sh("ls '/sdcard/Mihon/downloads/Fuente (ES)/La torre'"), 'ni tocar el original')
     shot('26-leido'); back()
     ok(see('En tu lista', 10), 'reconoce un manga de la lista', [t for t, *_ in screen()])
-    shot('30-en-tu-lista'); tap('Mi lista'); tap('La espada de papel'); time.sleep(3)
+    shot('30-en-tu-lista'); tab('Mi lista'); tap('La espada de papel'); time.sleep(3)
     ok(see('descargado en Mihon', 15), 'y sus capítulos descargados', [t for t, *_ in screen()]); shot('31-unido'); k = logged()
     tap('Capítulo 2', exact=True); took = opened(k)
     b = rec('books', lambda r: r.get('chapter') == '/manga/0/2')
     ok(took and len(b) == 1 and b[0]['id'] not in sh(f'ls {DATA}/files/libros', check=False), f'lo abre sin internet y sin copiarlo ({took})', b or [t for t, *_ in screen()][:12]); shot('32-abierto')
-    back(); time.sleep(1); back(); tap('En este dispositivo'); tap('Luna'); tap('Unir con un manga de mi lista'); time.sleep(1); shot('33-unir')
+    back(); time.sleep(1); back(); tab('En este dispositivo'); tap('Luna'); tap('Unir con un manga de mi lista'); time.sleep(1); shot('33-unir')
     tap('La espada de papel'); ok(see('Unidos', 10), 'une a mano uno de Kotatsu', [t for t, *_ in screen()]); time.sleep(2)
     ok(see('descargado en Kotatsu', 10), 'y usa sus capítulos', [t for t, *_ in screen()]); shot('34-unido-a-mano')
     tap('Del dispositivo'); shot('35-del-dispositivo')
     ok(see('Separar', 5), 'se pueden separar'); back(); back()
     tap('En este dispositivo'); tap('Ocultar series'); tap('La torre'); time.sleep(1); shot('36-ocultar'); tap('Ocultar (1)'); ok(see('Proteger las ocultas', 5), 'ofrece poner un PIN'); tap('Ahora no', exact=True); time.sleep(1)
     ok(see('En este dispositivo', 5) and not see('La torre', 3), 'oculta una serie del dispositivo', [t for t, *_ in screen()]); shot('37-oculta')
-    tap('Mi lista'); at = see('Todos (', 10); ok(at and not see('La torre', 2), 'tampoco sale en la lista')
+    tab('Mi lista'); at = see('Todos (', 10); ok(at and not see('La torre', 2), 'tampoco sale en la lista')
     for _ in range(3):
         if see('Ocultas', 2, True):
             break
@@ -1163,12 +1163,15 @@ def choose(seed):
         if see('Menú', 2, True): break
         back()
     def chip(name):  # la fila de categorías se desliza
-        for _ in range(4):
-            at = [(x, y) for t, x, y in screen() if t == name and 0 < x < 1060]
-            if at: sh(f'input tap {at[0][0]} {at[0][1]}'); time.sleep(1.2); return
-            y = (see('Seinen', 1) or see('Pendientes', 1) or see('Organizar', 1))[1]; sh(f'input swipe 950 {y} 350 {y} 300'); time.sleep(1)
+        for way in (1, 1, 1, -1, -1, -1, 0):
+            all = screen(); at = [(x, y) for t, x, y in all if t == name and 0 < x < 1060]
+            if at:
+                sh(f'input tap {at[0][0]} {at[0][1]}'); time.sleep(1.2)
+                return
+            y = [y for t, _, y in all if t == 'Buscar capítulos nuevos'][0] + 148  # la fila de debajo
+            if way: sh(f'input swipe {950 if way > 0 else 350} {y} {350 if way > 0 else 950} {y} 300'); time.sleep(1)
         raise RuntimeError(f'no está «{name}»: {seen()}')
-    hold('Otra historia'); pick_chip('Ocultar'); time.sleep(1); chip('Ocultas'); ok(see('Otra historia', 5), 'sin PIN se abren', seen()); chip('Poner PIN')
+    hold('Otra historia'); pick_chip('Ocultar'); time.sleep(1); chip('Cerrar ocultas'); ok(not see('Otra historia', 1), 'se cierran', seen()); chip('Ocultas'); ok(see('Otra historia', 5), 'sin PIN se abren', seen()); chip('Poner PIN')
     sh("input text '1234'"); time.sleep(1); tap('Seguir', exact=True); sh("input text '1234'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
     chip('Cerrar ocultas'); time.sleep(1); shot('138b-cerradas'); ok(not see('Otra historia', 1), 'al cerrarlas dejan de verse', seen()); chip('Ocultas'); time.sleep(1); shot('138c-pide-pin')
     ok(see('Abrir', 5, True) and not see('Otra historia', 1), 'y para volver a entrar pide el PIN', seen()); sh("input text '9999'"); time.sleep(1); tap('Abrir', exact=True); ok(see('no es el PIN', 5) and not see('Otra historia', 1), 'uno equivocado no abre', seen())
