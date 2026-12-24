@@ -193,13 +193,16 @@ private fun Books(s: Estado, sec: Sec) {
     val sort = sec.sort ?: app.str("sort") ?: "opened"; val flip = sec.sort == null && app.yes("flip")
     val list = remember(all, sec, q, group, sort, flip) {
         all.filter { b -> (if (sec.group != null) !b.trash && group in sec.group.invoke(b) else sec.filter!!(b)) && (q.isEmpty() || q in b.search) }
-            .sortedWith(if (sec.id == "series") compareBy { it.pos.replace(',', '.').toFloatOrNull() ?: 1e9f } else (SORTS[sort] ?: SORTS.getValue("opened")).second.let { if (flip) it.reversed() else it })
+            .sortedWith(if (sec.id == "series") IN_SERIES else (SORTS[sort] ?: SORTS.getValue("opened")).second.let { if (flip) it.reversed() else it })
     }
     if (list.isEmpty()) return Nothing(s, sec)
     val each = remember(list) { list.map { listOf(it.id) } }; SideEffect { s.picked.all = each }
+    val free = sec.id == "series" && group != null && q.isEmpty() // buscando solo se ve una parte: no se puede ordenar
     val label = { i: Int -> list.getOrNull(i)?.let { b -> if (sec.id == "series") null else when (sort) { "title" -> letterOf(b.title); "author" -> letterOf(b.author); "format" -> b.format.uppercase(); "size" -> size(b.size); "added" -> monthOf(b.added); "time" -> monthOf(b.time); else -> if (b.opened > 0) monthOf(b.opened) else "Sin abrir" } } }
-    if (view == "full" || view == "brief") Quick(label) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) { items(list, { it.id }, { view }) { if (view == "full") FullRow(s, it) else BriefRow(s, it) } } }
-    else QuickGrid(label) { st -> LazyVerticalGrid(GridCells.Adaptive(if (view == "grid") 104.dp else 112.dp), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, bottom().calculateBottomPadding()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { items(list, { it.id }, contentType = { view }) { Cell(s, it, view == "thumbs") } } }
+    if (view == "full" || view == "brief") Quick(label) { st -> val o = remember(st, group) { if (free) Orden(s, group!!, st) else null }; val l = if (o != null) arrange(s, o, list) else list
+        LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) { items(l, { it.id }, { view }) { Movable(o, it.id, Modifier.animateItem(null, fadeOutSpec = null)) { if (view == "full") FullRow(s, it, o) else BriefRow(s, it, o) } } } }
+    else QuickGrid(label) { st -> val o = remember(st, group) { if (free) Orden(s, group!!, st) else null }; val l = if (o != null) arrange(s, o, list) else list
+        LazyVerticalGrid(GridCells.Adaptive(if (view == "grid") 104.dp else 112.dp), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, bottom().calculateBottomPadding()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { items(l, { it.id }, contentType = { view }) { Movable(o, it.id, Modifier.animateItem(null, fadeOutSpec = null)) { Cell(s, it, view == "thumbs", o = o) } } } }
 }
 @Composable private fun Nothing(s: Estado, sec: Sec) {
     if (!s.query.isNullOrEmpty()) return Empty("search", "Sin resultados", "Nada coincide con «${s.query}».")
@@ -210,8 +213,8 @@ private fun Books(s: Estado, sec: Sec) {
 @Composable fun bottom() = PaddingValues(bottom = 90.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
 
 @Composable
-private fun FullRow(s: Estado, b: Item) = Column(Modifier.background(pal.card)) {
-    Row(Modifier.fillMaxWidth().pick(s, listOf(b.id)) { s.open(b.id) }.padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), Arrangement.spacedBy(14.dp)) {
+private fun FullRow(s: Estado, b: Item, o: Orden?) = Column(Modifier.background(pal.card)) {
+    Row(Modifier.fillMaxWidth().pick(s, listOf(b.id), o) { s.open(b.id) }.padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), Arrangement.spacedBy(14.dp)) {
         Cover(s, b, Modifier.size(78.dp, 114.dp))
         Column(Modifier.weight(1f)) {
             Text(b.title, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 21.sp)
@@ -230,8 +233,8 @@ private fun FullRow(s: Estado, b: Item) = Column(Modifier.background(pal.card)) 
     HorizontalDivider(color = pal.line)
 }
 @Composable
-private fun BriefRow(s: Estado, b: Item) = Column(Modifier.background(pal.card)) {
-    Row(Modifier.fillMaxWidth().pick(s, listOf(b.id)) { s.open(b.id) }.padding(14.dp, 8.dp, 4.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+private fun BriefRow(s: Estado, b: Item, o: Orden?) = Column(Modifier.background(pal.card)) {
+    Row(Modifier.fillMaxWidth().pick(s, listOf(b.id), o) { s.open(b.id) }.padding(14.dp, 8.dp, 4.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Cover(s, b, Modifier.size(40.dp, 58.dp), small = true)
         Column(Modifier.weight(1f)) { Text(b.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Small(listOf(b.author, b.format.uppercase(), pct(b.progress)).filter { it.isNotEmpty() }.joinToString(" · "), lines = 1) }
         IconBtn("more", "Más opciones", tint = pal.mut) { s.bookMenu(b) }
@@ -239,7 +242,7 @@ private fun BriefRow(s: Estado, b: Item) = Column(Modifier.background(pal.card))
     HorizontalDivider(color = pal.line)
 }
 @Composable
-private fun Cell(s: Estado, b: Item, text: Boolean, kids: Boolean = false) = Column(if (kids) Modifier.clickable { s.open(b.id) } else Modifier.pick(s, listOf(b.id)) { s.open(b.id) }) {
+private fun Cell(s: Estado, b: Item, text: Boolean, kids: Boolean = false, o: Orden? = null) = Column(if (kids) Modifier.clickable { s.open(b.id) } else Modifier.pick(s, listOf(b.id), o) { s.open(b.id) }) {
     Cover(s, b, Modifier.fillMaxWidth().aspectRatio(2f / 3))
     if (text) { if (!kids) Bar(b.progress, Modifier.padding(top = 7.dp)); Text(b.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp); if (b.author.isNotEmpty() && !kids) Small(b.author, lines = 1) }
 }

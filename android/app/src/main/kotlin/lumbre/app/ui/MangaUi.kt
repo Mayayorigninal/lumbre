@@ -131,7 +131,7 @@ fun Pic(s: Estado, ref: String?, manga: String?, title: String, modifier: Modifi
     if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Text(title, Modifier.padding(8.dp), Color.White, fontSize = 11.5.sp, lineHeight = 14.sp, overflow = TextOverflow.Ellipsis)
 }
 @Composable
-private fun Cell(s: Estado, m: Rec, extra: String?, saved: Boolean, modifier: Modifier = Modifier, /** Con qué se marca; sin él, no se puede marcar. */ pick: String? = null, onClick: () -> Unit) = Column(if (pick != null) modifier.pick(s, listOf(pick), onClick) else modifier.clickable(onClick = onClick)) {
+private fun Cell(s: Estado, m: Rec, extra: String?, saved: Boolean, modifier: Modifier = Modifier, /** Con qué se marca; sin él, no se puede marcar. */ pick: String? = null, onClick: () -> Unit) = Column(if (pick != null) modifier.pick(s, listOf(pick), onOpen = onClick) else modifier.clickable(onClick = onClick)) {
     Pic(s, m.str("cover"), if (saved) m.id else null, m.str("title") ?: "", Modifier.fillMaxWidth().aspectRatio(2f / 3), m.long("cov"))
     Text(m.str("title") ?: "", Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
     if (!extra.isNullOrEmpty()) Small(extra, lines = 1, color = if (m.long("fresh") > 0 && saved) pal.amber else pal.mut)

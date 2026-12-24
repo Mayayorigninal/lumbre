@@ -58,4 +58,7 @@ class FichasTest {
             assertTrue(asked.none { "@" in it })
         } finally { s.stop(0) }
     }
+    @Test fun `ordenar una serie conserva sus numeros si los tenia`() {
+        assertEquals(listOf("5", "6", "7,5", "10"), numbersFor(listOf("10", "7,5", "5", "6"))); assertEquals(listOf("1", "2", "3"), numbersFor(listOf("4", "", "2"))); assertEquals(listOf("1", "2"), numbersFor(listOf("3", "3.0"))); assertTrue(numbersFor(emptyList()).isEmpty())
+    }
 }

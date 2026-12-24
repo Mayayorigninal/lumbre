@@ -35,6 +35,7 @@ Objetivo: que gaste lo mínimo en un móvil ARM modesto (debe ir en Android 8 co
 - Las carpetas de Mihon y Kotatsu se reconocen en `nucleo/Ajenos.kt`. Son de otra app: nunca copiar, mover ni borrar nada allí.
 - Mantener pulsado marca (`Modifier.pick`, `ui/Elegir.kt`); nunca abre un menú en una lista de libros o mangas. Lo que se hace con lo marcado, en `BookActions`, `MangaActions`, `HereActions` y `SourceActions`.
   La pantalla que se deja marcar dice qué enseña en `picked.all`.
+  Dentro de una serie, además, el libro pulsado se arrastra a su sitio (`Orden`): si se suelta sin moverlo, queda marcado. Los números salen de `numbersFor` (`nucleo/Fichas.kt`).
 - Ocultar desde una ficha se pregunta, y lo que quita algo de la vista ofrece deshacerlo (`undo`): en la 0.6.0 dos toques seguidos en la lista caían en «Ocultar» y el manga «desaparecía».
 - Añadir una sección al menú: `SECTIONS` en `ui/App.kt`. Una pantalla dentro de «Manga»: una clase `Pantalla` en `MangaUi.kt`.
 

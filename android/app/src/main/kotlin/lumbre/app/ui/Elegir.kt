@@ -5,8 +5,13 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,11 +22,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import lumbre.app.datos.BY_NAME
 import lumbre.app.datos.Item
@@ -52,9 +67,15 @@ class Eleccion {
 /** Una fila o una carátula que se puede marcar. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Modifier.pick(s: Estado, ids: List<String>, onOpen: () -> Unit): Modifier {
-    val on = s.picked.has(ids); val c = pal.amber
-    return combinedClickable(onLongClickLabel = "Seleccionar", onLongClick = { s.picked.hold(ids) }) { if (s.picked.none) onOpen() else s.picked.toggle(ids) }.semantics { selected = on }.then(if (!on) Modifier else Modifier.drawWithContent {
+fun Modifier.pick(s: Estado, ids: List<String>, /** Además, se puede arrastrar. */ o: Orden? = null, onOpen: () -> Unit): Modifier {
+    val on = s.picked.has(ids); val c = pal.amber; val tap = { if (s.picked.none) onOpen() else s.picked.toggle(ids) }
+    val touch = if (o == null) combinedClickable(onLongClickLabel = "Seleccionar", onLongClick = { s.picked.hold(ids) }, onClick = tap) else {
+        val slop = LocalViewConfiguration.current.touchSlop; val buzz = LocalHapticFeedback.current; val id = ids[0]
+        // el arrastre va por dentro: se queda con el dedo al levantarlo, y así no cuenta también como un toque
+        clickable(onClick = tap).semantics { onLongClick("Seleccionar") { s.picked.hold(ids); true }; customActions = listOf(CustomAccessibilityAction("Subir en la serie") { o.step(id, -1) }, CustomAccessibilityAction("Bajar en la serie") { o.step(id, 1) }) }
+            .pointerInput(o, id) { detectDragGesturesAfterLongPress({ buzz.performHapticFeedback(HapticFeedbackType.LongPress); o.start(id) }, { o.end(false) }, { o.end(true) }) { e, d -> e.consume(); o.drag(d, slop) } }
+    }
+    return touch.semantics { selected = on }.then(if (!on) Modifier else Modifier.drawWithContent {
         drawContent(); drawRect(c.copy(alpha = .22f)); drawRect(c, style = Stroke(3.dp.toPx()))
         val r = 12.dp.toPx(); val o = Offset(r + 6.dp.toPx(), r + 6.dp.toPx()); drawCircle(c, r, o); val w = 2.4.dp.toPx(); val m = Offset(o.x - r * .1f, o.y + r * .38f)
         drawLine(Color.White, Offset(o.x - r * .48f, o.y), m, w, StrokeCap.Round); drawLine(Color.White, m, Offset(o.x + r * .5f, o.y - r * .36f), w, StrokeCap.Round)
@@ -95,7 +116,7 @@ private fun BookActions(s: Estado, trash: Boolean) {
     if (l.size == 1) Chip("Más", icon = "more") { done(); s.bookMenu(l[0]) }
     if (own.isNotEmpty()) {
         if (l.size == 1) Chip("Editar datos", icon = "edit") { done(); s.editInfo(l[0]) } else Chip("Autor", icon = "user") { s.authorOf(own) }
-        Chip("Serie", icon = "list") { s.seriesOf(own) }; Chip("Completar por internet", icon = "search") { s.complete(own) }
+        Chip("Serie", icon = "list") { s.seriesOf(own) };  Chip("Completar por internet", icon = "search") { s.complete(own) }
     }
     Chip("Colecciones", icon = "layers") { s.editCollections(l) }
     for ((k, icon, name) in listOf(Triple("fav", "star", "Favorito"), Triple("todo", "clock", "Por leer"), Triple("done", "check", "Leído"))) {
@@ -127,6 +148,63 @@ private fun Estado.seriesOf(l: List<Item>) {
             items(names, { it.first }) { (n, c) -> Row(Modifier.fillMaxWidth().clickable { close(); put(n) }.padding(vertical = 13.dp), Arrangement.spacedBy(12.dp)) { Text(n, Modifier.weight(1f)); Small("$c") } }
         }
     } }
+}
+
+val IN_SERIES: Comparator<Item> = compareBy<Item> { it.pos.replace(',', '.').toFloatOrNull() ?: 1e9f }.thenBy(BY_NAME) { it.title }
+/** Un sitio de la lista o de la cuadrícula, como lo dice `layoutInfo`. */
+private class Slot(val id: Any, val index: Int, val x: Float, val y: Float, val w: Int, val h: Int)
+/** Ordenar una serie: se mantiene pulsado un libro, se arrastra y se queda donde se suelta. Si se suelta sin moverlo, queda marcado. */
+class Orden private constructor(private val s: Estado, private val name: String, private val grid: Boolean, private val scroll: ScrollableState, private val slots: () -> List<Slot>, private val span: () -> IntRange, private val first: () -> Int, private val pin: () -> Unit) {
+    constructor(s: Estado, name: String, st: LazyListState) : this(s, name, false, st, { st.layoutInfo.visibleItemsInfo.map { Slot(it.key, it.index, 0f, it.offset.toFloat(), 0, it.size) } }, { st.layoutInfo.run { viewportStartOffset..viewportEndOffset } }, { st.firstVisibleItemIndex }, { st.requestScrollToItem(st.firstVisibleItemIndex, st.firstVisibleItemScrollOffset) })
+    constructor(s: Estado, name: String, st: LazyGridState) : this(s, name, true, st, { st.layoutInfo.visibleItemsInfo.map { Slot(it.key, it.index, it.offset.x.toFloat(), it.offset.y.toFloat(), it.size.width, it.size.height) } }, { st.layoutInfo.run { viewportStartOffset..viewportEndOffset } }, { st.firstVisibleItemIndex }, { st.requestScrollToItem(st.firstVisibleItemIndex, st.firstVisibleItemScrollOffset) })
+    /** Como está guardada. */
+    var list: List<Item> = emptyList()
+    /** Como se ve mientras se arrastra y hasta que se relee la biblioteca. */
+    var order by mutableStateOf<List<Item>?>(null); private set
+    var held by mutableStateOf<String?>(null); private set
+    // dónde está el que se arrastra, en la pantalla y no en la lista: ni cambiar de puesto ni deslizarla lo separan del dedo
+    private var at by mutableStateOf(Offset.Zero); private var far = Offset.Zero; private var moved = false
+    fun saved() { if (held == null) order = null }
+    fun start(id: String) { val m = slots().firstOrNull { it.id == id } ?: return; at = Offset(m.x, m.y); far = Offset.Zero; moved = false; order = list; held = id }
+    fun drag(d: Offset, slop: Float) { if (held == null) return; far += d; at += d; if (moved || far.getDistance() > slop) { moved = true; place() } }
+    fun shift(id: String): Offset = if (held != id) Offset.Zero else slots().firstOrNull { it.id == id }?.let { Offset(if (grid) at.x - it.x else 0f, at.y - it.y) } ?: Offset.Zero
+    private fun place() {
+        val l = slots(); val me = l.firstOrNull { it.id == held } ?: return; val now = order ?: return; val mid = at.y + me.h / 2f; val cx = at.x + me.w / 2f
+        // en una lista hay que pasar de la mitad del otro: con filas de distinta altura, si no, se cambiarían sin parar
+        val to = (if (grid) l.firstOrNull { it.id != held && cx >= it.x && cx < it.x + it.w && mid >= it.y && mid < it.y + it.h }
+            else l.filter { it.index > me.index && mid >= it.y + it.h / 2f }.maxByOrNull { it.index } ?: l.filter { it.index < me.index && mid <= it.y + it.h / 2f }.minByOrNull { it.index }) ?: return
+        val a = now.indexOfFirst { it.id == held }; val b = now.indexOfFirst { it.id == to.id }; if (a < 0 || b < 0 || (to.index > me.index) != (b > a)) return // aún no se ha vuelto a dibujar tras el último cambio
+        if (first().let { it == me.index || it == to.index }) pin() // la lista seguiría a su primer libro y daría un salto
+        order = now.toMutableList().apply { add(b, removeAt(a)) }
+    }
+    /** Cerca de un borde la lista se desliza sola. */
+    suspend fun run(edge: Float) { while (held != null) { withFrameNanos {}; if (!moved) continue; val h = slots().firstOrNull { it.id == held }?.h ?: continue; val v = span()
+        val d = minOf(0f, at.y - v.first - edge) + maxOf(0f, at.y + h - v.last + edge); if (d != 0f && scroll.scrollBy((d / 6).coerceIn(-24f, 24f)) != 0f) place() } }
+    fun end(cancel: Boolean) {
+        val id = held ?: return; held = null; var now = order ?: return; if (!moved || cancel) { order = null; if (!cancel) s.picked.hold(listOf(id)); return }
+        // si era uno de varios marcados, van todos juntos detrás de él
+        val set = s.picked.ids.toSet(); if (set.size > 1 && id in set) { val rest = now.filter { it.id !in set }; val n = now.takeWhile { it.id != id }.count { it.id !in set }; now = rest.take(n) + list.filter { it.id in set } + rest.drop(n) }
+        s.picked.clear(); save(now)
+    }
+    fun step(id: String, by: Int): Boolean { val a = list.indexOfFirst { it.id == id }; if (a + by !in list.indices) return false; save(list.toMutableList().apply { add(a + by, removeAt(a)) }); return true }
+    private fun save(now: List<Item>) {
+        val l = if (now.map { it.id }.toSet() == list.map { it.id }.toSet()) now.zip(numbersFor(list.map { it.pos })).filter { (b, n) -> b.pos != n } else emptyList(); if (l.isEmpty()) { order = null; return }
+        order = now; s.task { try { s.io { s.db.batch { for ((b, n) in l) s.lib.update(b.id, "seriesPos" to j(n)) } } } catch (e: Throwable) { order = null; throw e }
+            s.undo("Orden de «$name» guardado") { s.db.batch { for ((b, _) in l) s.lib.update(b.id, "seriesPos" to j(b.pos)) } } }
+    }
+}
+/** El sitio de un libro que se puede arrastrar: se levanta el que se lleva y los demás se apartan. */
+@Composable
+fun Movable(o: Orden?, id: String, others: Modifier, content: @Composable () -> Unit) {
+    if (o == null) return content(); val on = o.held == id
+    Box((if (on) Modifier else others).zIndex(if (on) 1f else 0f).graphicsLayer { val d = o.shift(id); translationX = d.x; translationY = d.y; if (on) { scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 12.dp.toPx() } }) { content() }
+}
+/** Lo que necesita la pantalla de una serie para poder ordenarla. */
+@Composable
+fun arrange(s: Estado, o: Orden, list: List<Item>): List<Item> {
+    SideEffect { o.list = list }; LaunchedEffect(list) { o.saved() }; val edge = with(LocalDensity.current) { 40.dp.toPx() }; LaunchedEffect(o.held) { o.run(edge) }
+    LaunchedEffect(Unit) { if (list.size > 1 && !s.prefs.local("sortHint")) { s.prefs.saveLocal("sortHint" to j(true)); s.toast("Mantén pulsado un libro y arrástralo para cambiar su orden", true) } }
+    return o.order ?: list
 }
 
 // ---- Mi lista ----

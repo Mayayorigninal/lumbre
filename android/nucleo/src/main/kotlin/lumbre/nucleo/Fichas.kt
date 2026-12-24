@@ -141,6 +141,12 @@ fun seriesIn(books: List<Volume>, no: Set<String>): List<Proposal> {
     return out.filter { it.key !in no && it.list.isNotEmpty() }.distinctBy { it.key }.sortedBy { it.name.lowercase() }
 }
 
+/** Números para una serie recién ordenada, a partir de los que tenían sus libros. Si cada uno tenía el suyo se reparten los mismos (del 5 al 8 sigue siendo del 5 al 8); si no, 1, 2, 3… */
+fun numbersFor(had: List<String>): List<String> {
+    val l = had.map { it.trim() to it.replace(',', '.').trim().toDoubleOrNull() }
+    return if (l.all { it.second != null } && l.map { it.second }.distinct().size == l.size) l.sortedBy { it.second }.map { it.first } else had.indices.map { "${it + 1}" }
+}
+
 // ---- Open Library ----
 
 /** Los ISBN de un texto que pasan la comprobación, sin guiones. */

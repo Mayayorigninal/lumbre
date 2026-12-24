@@ -1169,6 +1169,14 @@ def choose(seed):
     ok(all(by()[n].get('series') == 'Mi serie' for n in names), 'dos libros a una serie nueva', [by()[n].get('series') for n in names])
     hold(names[0]); tap(names[1], exact=True); pick_chip('Autor'); time.sleep(1); sh('input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do input keyevent 67; done'); sh("input text 'Ana Ruiz'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2)
     ok(all(by()[n].get('author') == 'Ana Ruiz' for n in names), 'el autor de los dos a la vez', [by()[n].get('author') for n in names])
+    # ordenar la serie: mantener pulsado, arrastrar y soltar
+    section('Series'); time.sleep(1); tap('Mi serie', exact=True); time.sleep(1); shot('141b-serie')
+    in_order = lambda: [t for t, x, y in sorted(screen(), key=lambda e: (e[2], e[1])) if t in names]
+    was = in_order(); a, b = see(was[0], 5, True), see(was[1], 5, True); ok(len(was) == 2, 'la serie enseña sus dos libros', seen())
+    sh(f'input draganddrop {a[0]} {a[1]} {b[0]} {b[1] + 120} 1500'); time.sleep(2); shot('141c-arrastrado')
+    ok(in_order() == was[::-1], 'se queda donde se suelta', (was, in_order())); pos = {n: by()[n].get('seriesPos') for n in names}; ok(all(pos.values()) and float(pos[was[1]]) < float(pos[was[0]]), 'y se guarda', pos)
+    ok(not see('seleccionado', 1) and see('Deshacer', 2), 'arrastrar no lo deja marcado, y se puede deshacer', seen()); tap('Deshacer', exact=True); time.sleep(2); ok(in_order() == was, 'deshacer devuelve el orden', in_order())
+    hold(was[0]); ok(see('1 seleccionado', 5) and in_order() == was, 'soltarlo sin moverlo lo marca', seen()); sh('input keyevent 4'); time.sleep(1); shot('141d-marcado')
     section('Series'); time.sleep(1); hold('Mi serie'); ok(see('2 seleccionados', 5), 'una serie entera se selecciona', seen()); shot('142-series'); pick_chip('Papelera'); time.sleep(1)
     ok(all(by()[n].get('trash') for n in names), 'a la papelera juntos'); tap('Deshacer', exact=True); time.sleep(2); ok(not any(by()[n].get('trash') for n in names), 'y se deshace')
     hold('Mi serie'); sh('input keyevent 4'); time.sleep(1); ok(not see('seleccionado', 1) and see('Mi serie', 2), 'atrás quita la selección sin salir', seen())
