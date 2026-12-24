@@ -99,6 +99,11 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 - **Pedido por el usuario el 2026-12-24, sin empezar (Android, próxima versión):** elegir cómo se ve «Mi lista» de manga, con las mismas vistas que los libros (`VIEWS`:
   completa, breve, miniaturas y cuadrícula); hoy solo hay cuadrícula (`Cell` y `Grid` en `ui/MangaUi.kt`). En la misma hoja que el orden (`mangaOrder`), con ajuste propio, aparte del de los libros.
   Mantener la selección (`pick`), la barra lateral y el orden en las cuatro.
+- **Pedido por el usuario el 2026-12-24, sin empezar (Android, próxima versión):** que las búsquedas largas sigan al salir de su pantalla, con una notificación que diga por dónde van
+  y un botón para pararlas. Hoy `complete` (`ui/Completar.kt`, autores y series) se cancela al cerrar la hoja y pierde lo encontrado; hay que guardarlo según llega, poder seguir donde
+  iba y revisarlo después: nada se cambia sin que lo acepte el usuario. Lo mismo para buscar capítulos en toda la lista, descargar y AniList (`manga.step`), que ya siguen dentro de la app
+  pero sin notificación, y para cambiar de fuente varios (`ui/ComparaUi.kt`). Un solo sitio para todas: trabajo de WorkManager en primer plano (`setForeground`, tipo `dataSync` y sus permisos).
+  La notificación nunca dice un título oculto; sin permiso de avisos, el progreso se ve dentro de la app.
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
 - **PC, para igualar a Android 0.6** (sin prisa): documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
