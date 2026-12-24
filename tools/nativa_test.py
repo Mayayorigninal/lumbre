@@ -574,7 +574,7 @@ def manga(seed):
     time.sleep(3); shot('9-siguiente')
     back()
     back()
-    at = see('Próximos') or see('Nuevos')  # «Extensiones» queda fuera: la fila de pestañas se desliza
+    at = see('Próximos') or see('Actualizaciones')  # «Extensiones» queda fuera: la fila de pestañas se desliza
     sh(f'input swipe 950 {at[1]} 150 {at[1]} 300'); time.sleep(1)
     tap('Extensiones')
     ok(see('Instaladas', 30), 'enseña las extensiones')
@@ -660,7 +660,7 @@ def fresh(seed):
     ok(see('descargado en Kotatsu', 10), 'y usa sus capítulos', [t for t, *_ in screen()]); shot('34-unido-a-mano')
     tap('Del dispositivo'); shot('35-del-dispositivo')
     ok(see('Separar', 5), 'se pueden separar'); back(); back()
-    tap('En este dispositivo'); tap('Ocultar series'); tap('La torre'); time.sleep(1); shot('36-ocultar'); tap('Ocultar (1)'); time.sleep(2)
+    tap('En este dispositivo'); tap('Ocultar series'); tap('La torre'); time.sleep(1); shot('36-ocultar'); tap('Ocultar (1)'); ok(see('Proteger las ocultas', 5), 'ofrece poner un PIN'); tap('Ahora no', exact=True); time.sleep(1)
     ok(see('En este dispositivo', 5) and not see('La torre', 3), 'oculta una serie del dispositivo', [t for t, *_ in screen()]); shot('37-oculta')
     tap('Mi lista'); at = see('Todos (', 10); ok(at and not see('La torre', 2), 'tampoco sale en la lista')
     for _ in range(3):
@@ -1153,11 +1153,34 @@ def choose(seed):
     tap('Cerrar', exact=True)
     if not see('seleccionado', 2): hold('Otra historia'); tap('Otros casos')
     # ocultar, deshacer, y encontrar lo oculto
-    pick_chip('Ocultar'); ok(see('Deshacer', 5), 'al ocultar se puede deshacer'); tap('Deshacer', exact=True); time.sleep(2)  # el aviso dura diez segundos: nada en medio
+    pick_chip('Ocultar'); ok(see('Proteger las ocultas', 5), 'al ocultar por primera vez ofrece un PIN', seen()); shot('135b-pin'); tap('Ahora no', exact=True); ok(see('Deshacer', 5), 'al ocultar se puede deshacer'); tap('Deshacer', exact=True); time.sleep(2)  # el aviso dura diez segundos: nada en medio
     ok(see('Otra historia', 5) and mangas()['Otra historia']['cats'] == ['Pendientes'], 'deshacer los devuelve como estaban', {k: m.get('cats') for k, m in mangas().items()})
     hold('Otra historia'); pick_chip('Ocultar'); time.sleep(1); shot('136-ocultos'); time.sleep(9); ok(not see('Otra historia', 1), 'y deja de verse', seen()); tap('Buscar', exact=True); sh("input text 'historia'"); time.sleep(2); shot('137-buscar')
     ok(see('Mirar también en las ocultas', 5), 'el buscador dice dónde puede estar', seen()); tap('Mirar también en las ocultas'); ok(see('Otra historia', 5), 'y lo encuentra', seen()); shot('138-encontrado')
     hold('Otra historia'); pick_chip('Dejar de ocultar'); time.sleep(2); ok(mangas()['Otra historia']['cats'] == ['Pendientes'], 'vuelve a la lista', mangas()['Otra historia']['cats'])
+    # cerradas con PIN no se abren sin él
+    for _ in range(3):
+        if see('Menú', 2, True): break
+        back()
+    def chip(name):  # la fila de categorías se desliza
+        for _ in range(4):
+            at = [(x, y) for t, x, y in screen() if t == name and 0 < x < 1060]
+            if at: sh(f'input tap {at[0][0]} {at[0][1]}'); time.sleep(1.2); return
+            y = (see('Seinen', 1) or see('Pendientes', 1) or see('Organizar', 1))[1]; sh(f'input swipe 950 {y} 350 {y} 300'); time.sleep(1)
+        raise RuntimeError(f'no está «{name}»: {seen()}')
+    hold('Otra historia'); pick_chip('Ocultar'); time.sleep(1); chip('Ocultas'); ok(see('Otra historia', 5), 'sin PIN se abren', seen()); chip('Poner PIN')
+    sh("input text '1234'"); time.sleep(1); tap('Seguir', exact=True); sh("input text '1234'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
+    chip('Cerrar ocultas'); time.sleep(1); shot('138b-cerradas'); ok(not see('Otra historia', 1), 'al cerrarlas dejan de verse', seen()); chip('Ocultas'); time.sleep(1); shot('138c-pide-pin')
+    ok(see('Abrir', 5, True) and not see('Otra historia', 1), 'y para volver a entrar pide el PIN', seen()); sh("input text '9999'"); time.sleep(1); tap('Abrir', exact=True); ok(see('no es el PIN', 5) and not see('Otra historia', 1), 'uno equivocado no abre', seen())
+    sh('input keyevent 123; for i in 1 2 3 4; do input keyevent 67; done'); sh("input text '1234'"); time.sleep(1); tap('Abrir', exact=True); ok(see('Otra historia', 5), 'y el bueno, sí', seen())
+    chip('Cerrar ocultas')
+    # actualizaciones: lo que va saliendo, por días
+    urllib.request.urlopen('http://127.0.0.1:8099/nuevo').read(); tab('Actualizaciones'); tap('Buscar capítulos nuevos', exact=True)
+    ok(see('Capítulo 4', 30), 'el capítulo nuevo sale en Actualizaciones', seen()); time.sleep(5); shot('139a-actualizaciones'); ok(see('Última búsqueda', 3) and see('Sin leer', 2, True), 'dice cuándo se buscó y qué falta por leer', seen())
+    tap('Ver La espada de papel', exact=True); ok(see('Seinen', 10), 'la carátula lleva a su ficha', seen()); back(); time.sleep(1)
+    hold('Capítulo 4'); ok(see('1 seleccionado', 5), 'también se marcan', seen()); shot('139b-marcado'); pick_chip('Marcar como leídos'); time.sleep(2)
+    ok(any(c['name'] == 'Capítulo 4' and c['url'] in mangas()['La espada de papel']['read'] for c in mangas()['La espada de papel']['chapters']), 'y se dan por leídos', mangas()['La espada de papel']['read'])
+    sh(f"input tap {' '.join(str(v) for v in next((x, y) for t, x, y in screen() if t == 'Sin leer'))}"); time.sleep(1); ok(not see('Capítulo 4', 1), 'el filtro esconde lo leído', seen()); shot('139c-filtro')
 
 
 def choose_books(seed):

@@ -43,7 +43,8 @@ fun refreshed(m: Rec, cur: Rec?, d: Rec, now: Long = System.currentTimeMillis())
     val fresh = if (known.isEmpty()) emptyList() else chapters.filter { it.str("url") !in known && numberOf(it) !in back }
     val read = cur?.strs("read").orEmpty(); val moved = read.filter { it in lost }
     val again = if (moved.isEmpty()) emptyList() else match(JsonObject(cur!! + mapOf("chapters" to JsonArray(gone), "read" to j(moved))), chapters).read
-    val next = LinkedHashMap(m + (cur ?: emptyMap()) + d); if (d.str("title").isNullOrEmpty()) next["title"] = m["title"] ?: j("")
+    val next = LinkedHashMap(m + (cur ?: emptyMap()) + d); val name = cur?.str("title")?.ifEmpty { null } // uno que ya se sigue conserva su título: si la web lo cambiara, cambiaría de sitio en la lista
+    if (name != null) next["title"] = j(name) else if (d.str("title").isNullOrEmpty()) next["title"] = m["title"] ?: j("")
     if (again.isNotEmpty()) next["read"] = j((read + again).distinct())
     if (fresh.isNotEmpty()) next["news"] = JsonArray((fresh.map { JsonObject(mapOf("url" to j(it.str("url")), "t" to j(now))) } + (cur ?: m).objs("news")).take(30))
     return Refreshed(JsonObject(next), fresh, again.isNotEmpty())

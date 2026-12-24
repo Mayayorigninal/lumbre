@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -88,7 +89,7 @@ class Motores(s: Estado) {
 }
 suspend fun Estado.source(method: String, vararg p: Pair<String, JsonElement>): JsonElement = io { manga.motor.call(method, JsonObject(p.toMap())) }
 
-private val TABS = listOf("list" to "Mi lista", "here" to "En este dispositivo", "news" to "Nuevos", "next" to "Próximos", "sources" to "Fuentes", "extensions" to "Extensiones")
+private val TABS = listOf("list" to "Mi lista", "news" to "Actualizaciones", "here" to "En este dispositivo", "next" to "Próximos", "sources" to "Fuentes", "extensions" to "Extensiones")
 private val ES = Locale.forLanguageTag("es")
 fun langName(l: String?): String = when (l) { null -> ""; "all", "mul" -> "Varios idiomas"; "other" -> "Otros"; else -> Locale.forLanguageTag(l).getDisplayName(ES).ifEmpty { l } }
 private fun Estado.langs(): Set<String> = prefs.localStr("mangaLangs")?.split(',')?.toSet() ?: setOf("es", "es-419", "all")
@@ -163,6 +164,15 @@ suspend fun Estado.nextChapter(b: Rec): Boolean {
 
 // ---- Mi lista ----
 
+/** El orden de fábrica no se mueve al leer: lo que hay de nuevo ya lo dice cada carátula y lo reúne «Actualizaciones». */
+private val ORDERS = listOf("title" to "Título", "fresh" to "Con capítulos nuevos primero", "read" to "Última lectura", "added" to "Añadidos hace menos")
+fun Estado.mangaOrder() = menu("Ordenar mi lista", ORDERS.map { (id, n) -> Option("sort", n, (prefs.localStr("mangaSort") ?: "title") == id) { prefs.saveLocal("mangaSort" to j(id)) } })
+/** `opened`: cuándo se leyó cada uno por última vez. */
+fun sortMangas(l: List<Rec>, how: String, opened: Map<String, Long> = emptyMap()): List<Rec> {
+    val name = compareBy<Rec, String>(BY_NAME) { it.str("title") ?: "" }
+    return l.sortedWith(when (how) { "fresh" -> compareByDescending<Rec> { it.long("fresh") > 0 }.then(name); "read" -> compareByDescending<Rec> { opened[it.id] ?: 0 }.then(name); "added" -> compareByDescending<Rec> { it.long("added") }.then(name); else -> name })
+}
+
 private const val NONE = "\n" // «sin categoría»; ningún nombre puede llevar un salto de línea
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -172,17 +182,19 @@ private fun ListTab(s: Estado) {
     val cat = s.prefs.localStr("mangaCat")?.takeIf { it in names || it == NONE && names.isNotEmpty() && loose > 0 }
     if (all.isEmpty() && hidden.isEmpty()) return Empty("book", "Tu lista está vacía", "Busca un manga en Fuentes y pulsa «Seguir». Si aún no tienes ninguna fuente, empieza por Extensiones.") { Main("Ir a Extensiones") { s.tab = "extensions" }; Line("Traer mi copia de Mihon o Kotatsu") { s.pickMihon() } }
     // al buscar por título se mira en toda la lista; las ocultas nunca salen en «Todos»
-    val list = remember(all, q, cat, hidden) { all.filter { m -> q in fold(m.str("title") ?: "") && (q.isNotEmpty() || when (cat) { null -> !mg.isHidden(m); NONE -> m.strs("cats").isEmpty(); else -> cat in m.strs("cats") }) }.sortedWith(compareByDescending<Rec> { it.long("fresh") > 0 }.thenBy(BY_NAME) { it.str("title") ?: "" }) }
+    val how = s.prefs.localStr("mangaSort") ?: "title"; val opened = remember(s.items, how) { if (how != "read") emptyMap() else HashMap<String, Long>().apply { for (b in s.items.orEmpty()) b.manga?.let { this[it] = maxOf(this[it] ?: 0, b.opened) } } }
+    val list = remember(all, q, cat, hidden, how, opened) { all.filter { m -> q in fold(m.str("title") ?: "") && (q.isNotEmpty() || when (cat) { null -> !mg.isHidden(m); NONE -> m.strs("cats").isEmpty(); else -> cat in m.strs("cats") }) }.let { sortMangas(it, how, opened) } }
     val pick = { id: String? -> s.prefs.saveLocal("mangaCat" to (if (id == null) JsonNull else j(id))) }
     val each = remember(list) { list.map { listOf(it.id) } }; SideEffect { s.picked.all = each }
-    Grid({ i -> list.getOrNull(i - 1)?.let { if (it.long("fresh") > 0) "Con novedades" else letterOf(it.str("title") ?: "") } }) {
+    Grid({ i -> list.getOrNull(i - 1)?.let { when { how == "read" -> (opened[it.id] ?: 0).let { t -> if (t > 0) monthOf(t) else "Sin abrir" }; how == "added" -> monthOf(it.long("added")); how == "fresh" && it.long("fresh") > 0 -> "Con novedades"; else -> letterOf(it.str("title") ?: "") } } }) {
         wide { Column {
             Chips { Chip("Buscar capítulos nuevos", icon = "sync") { mg.refreshAll() }; Chip("Avisos") { s.autoSheet() }; Chip("AniList") { s.aniSheet() }; Chip("Copia de Mihon o Kotatsu") { s.pickMihon() }; Chip("Cambiar de fuente") { s.trail += EnVarios() }; if (!hasCats) Chip("Categorías") { s.catsSheet() } }
             if (hasCats && q.isEmpty()) Chips {
                 Chip("Todos (${all.count { !mg.isHidden(it) }})", cat == null) { pick(null) }
                 for (n in names) Chip("$n (${all.count { n in it.strs("cats") }})", cat == n, if (n in hidden) "lock" else null) { pick(n) }
                 if (loose > 0 && names.isNotEmpty()) Chip("Sin categoría ($loose)", cat == NONE) { pick(NONE) }
-                if (hidden.isNotEmpty()) Chip(if (s.app.hiddenOpen) "Cerrar ocultas" else "Ocultas", icon = "lock") { if (s.app.hiddenOpen) mg.lock() else s.task { if (s.unlock()) pick(hidden.first()) } }
+                if (hidden.isNotEmpty()) Chip(if (s.app.hiddenOpen) "Cerrar ocultas" else "Ocultas", icon = "lock") { if (s.app.hiddenOpen) s.closeHidden() else s.task { if (s.unlock()) pick(hidden.first()) } }
+                if (hidden.isNotEmpty() && s.app.hiddenOpen) Chip(if (mg.hasPin) "PIN" else "Poner PIN") { s.pinMenu() }
                 Chip("Organizar") { s.catsSheet() }
             }
             if (list.isEmpty()) Text(if (q.isNotEmpty()) "Sin resultados" else if (cat != null) "Esta categoría está vacía. Añade mangas desde «Organizar» o desde la ficha de cada uno." else "Todos tus mangas están en categorías ocultas.", Modifier.padding(18.dp, 40.dp), pal.mut)
@@ -216,33 +228,54 @@ private fun HereTab(s: Estado) {
 
 private const val KOTATSU_HIDDEN = "Lo guarda en una carpeta privada que Android no deja leer a otras apps. En Kotatsu, ve a Ajustes → Descargas → Carpeta de descargas y elige una tuya: se verá lo que descargues desde entonces."
 
-// ---- Nuevos y próximos ----
+// ---- Actualizaciones y próximos ----
 
-private class Nuevo(val m: Rec, val c: Rec, val here: Boolean, val read: Boolean) { val key = "${m.id}#${c.str("url")}" }
+/** Un capítulo recién salido. `book`: su libro, si ya se abrió o se descargó. */
+class Nuevo(val m: Rec, val c: Rec, val book: String?, val here: Boolean, val read: Boolean, val progress: Float) { val key = "${m.id}#${c.str("url")}"; val url get() = c.str("url")!! }
+/** Los mangas de unos cuantos, enteros, con sus capítulos en orden de lectura. */
+suspend fun Estado.whole(l: List<Nuevo>): List<Pair<Rec, List<Rec>>> = io { l.groupBy { it.m.id }.mapNotNull { (id, x) -> manga.lista.live(id)?.let { m -> val u = x.mapTo(HashSet()) { it.url }; m to inOrder(m).filter { it.str("url") in u } } } }
+fun Estado.fetchNews(l: List<Nuevo>) = task { for ((m, c) in whole(l)) manga.download(m, c) }
+/** Lo que ha ido saliendo, por días, como «Actualizaciones» de Mihon: carátula, punto en lo que falta por leer y por dónde se iba. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewsTab(s: Estado) {
-    val all = mangas(s) ?: return; val q = fold(s.query ?: "")
-    val list = remember(all, s.items, s.here, q) {
+    val all = mangas(s) ?: return; val q = fold(s.query ?: ""); s.prefs.version.intValue; val unread = s.prefs.local("newsUnread"); val saved = s.prefs.local("newsHere")
+    val every = remember(all, s.items, s.here) {
         val books = s.items.orEmpty().filter { it.manga != null && !it.trash }.associateBy { "${it.manga}#${it.chapter}" }
-        all.filter { q in fold(it.str("title") ?: "") }.flatMap { m -> m.objs("news").map { c -> val b = books["${m.id}#${c.str("url")}"]; Nuevo(m, c, b != null && b.id in s.here, c.yes("read") || b != null && (b.done || b.progress > .98f)) } }.distinctBy { it.key }.sortedByDescending { it.c.long("t") }.take(200)
+        all.flatMap { m -> m.objs("news").map { c -> val b = books["${m.id}#${c.str("url")}"]; Nuevo(m, c, b?.id, b != null && b.id in s.here, c.yes("read") || b != null && (b.done || b.progress > .98f), b?.progress ?: 0f) } }.distinctBy { it.key }.sortedByDescending { it.c.long("t") }.take(500)
     }
-    val left = list.filter { !it.read && !it.here }
-    fun chapter(x: Nuevo) = s.io2 { s.manga.lista.live(x.m.id)?.let { m -> m to m.objs("chapters").firstOrNull { it.str("url") == x.c.str("url") } } }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = bottom()) {
-        item { Chips { Chip("Buscar capítulos nuevos", icon = "sync") { s.manga.refreshAll() }; if (left.isNotEmpty()) Chip("Descargar los que faltan (${left.size})") { s.task { for ((id, l) in left.groupBy { it.m.id }) { val m = s.io { s.manga.lista.live(id) } ?: continue; val u = l.map { it.c.str("url") }; s.manga.download(m, inOrder(m).filter { it.str("url") in u }) } } }; Chip("Avisos") { s.autoSheet() } } }
-        if (list.isEmpty()) item { Text(if (q.isNotEmpty()) "Sin resultados" else "Nada nuevo por ahora. Aquí aparecerán los capítulos que vayan saliendo de los mangas que sigues.", Modifier.padding(24.dp, 60.dp), pal.mut) }
-        for ((day, l) in list.groupBy { startOf(it.c.long("t")) }) {
-            item(day) { Group(up(dayName(day))) }
-            items(l, { it.key }) { x -> val t = x.m.str("title") ?: ""; val n = x.c.str("name") ?: ""
-                val open = { s.task { val (m, c) = chapter(x)() ?: return@task; if (c != null) s.readChapter(m, c) }; Unit }
-                ChapterRow(if (x.read) "check" else if (x.here) "save" else "book", t, listOfNotNull(n, "descargado".takeIf { x.here }).joinToString(" · "), x.read, open) { s.menu("$t · $n", listOf(Option("book", "Leer", act = open),
-                    if (x.here) null else Option("save", "Descargar") { s.task { val (m, c) = chapter(x)() ?: return@task; if (c != null) s.manga.download(m, listOf(c)) } },
-                    Option("check", if (x.read) "Marcar como no leído" else "Marcar como leído") { s.task { s.io { s.manga.lista.markRead(x.m.id, listOf(x.c.str("url")!!), !x.read) } } }, Option("list", "Ver todos sus capítulos") { s.openManga(x.m) })) }
+    val list = remember(every, q, unread, saved) { every.filter { x -> !(unread && x.read) && !(saved && !x.here) && q in fold("${x.m.str("title")} ${x.c.str("name")}") } }; val left = list.filter { !it.read && !it.here && s.manga.asks(it.m) }
+    val each = remember(list) { list.map { listOf(it.key) } }; SideEffect { s.picked.all = each; s.news = every }
+    // `rows` lleva también los días, para que la barra lateral cuente bien
+    val rows = remember(list) { list.groupBy { startOf(it.c.long("t")) }.flatMap { (d, l) -> listOf<Any>(d) + l } }
+    var turning by remember { mutableStateOf(false) }; if (turning) LaunchedEffect(Unit) { delay(1000); turning = false } // la búsqueda dura más: por dónde va lo dice la franja de arriba
+    PullToRefreshBox(turning, { turning = true; s.manga.refreshAll() }, Modifier.fillMaxSize()) { Quick({ i -> rows.getOrNull(i - 1)?.let { up(dayName(if (it is Nuevo) startOf(it.c.long("t")) else it as Long)) } }) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) {
+        item { Column {
+            Chips { Chip("Buscar capítulos nuevos", icon = "sync") { s.manga.refreshAll() }; Chip("Sin leer", unread) { s.prefs.saveLocal("newsUnread" to j(!unread)) }; Chip("Descargados", saved) { s.prefs.saveLocal("newsHere" to j(!saved)) }; if (left.isNotEmpty()) Chip("Descargar los que faltan (${left.size})", icon = "save") { s.fetchNews(left) }; Chip("Avisos") { s.autoSheet() } }
+            val last = remember(all, s.manga.step) { s.manga.lastSearch() }; if (last > 0) Small("Última búsqueda: ${ago(last)}", Modifier.padding(18.dp, 4.dp))
+            if (list.isEmpty()) Text(if (q.isNotEmpty() || unread || saved) "Nada coincide con lo que has elegido." else "Nada nuevo por ahora. Aquí aparecerán los capítulos que vayan saliendo de los mangas que sigues.", Modifier.padding(24.dp, 60.dp), pal.mut)
+        } }
+        items(rows, { if (it is Nuevo) it.key else "$it" }, { it is Nuevo }) { x -> if (x is Nuevo) NewsRow(s, x) else Group(up(dayName(x as Long))) }
+    } } }
+}
+/** «hace 5 minutos», «hace 2 horas» o la fecha. */
+private fun ago(t: Long): String { val m = ((System.currentTimeMillis() - t) / 60_000).toInt(); return if (m < 1) "ahora mismo" else if (m < 60) "hace ${few(m, "minuto", "minutos")}" else if (m < 24 * 60) "hace ${few(m / 60, "hora", "horas")}" else date(t) }
+@Composable
+private fun NewsRow(s: Estado, x: Nuevo) {
+    val title = x.m.str("title") ?: ""; val name = x.c.str("name") ?: ""; val c = if (x.read) pal.mut else pal.fg
+    Row(Modifier.fillMaxWidth().pick(s, listOf(x.key)) { s.task { val (m, l) = s.whole(listOf(x)).firstOrNull() ?: return@task; l.firstOrNull()?.let { s.readChapter(m, it) } } }.heightIn(min = 64.dp).padding(18.dp, 6.dp, 4.dp, 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        // con algo marcado, la carátula marca como el resto de la fila
+        Pic(s, x.m.str("cover"), x.m.id, "", Modifier.size(52.dp).then(if (s.picked.none) Modifier.clickable { s.openManga(x.m) }.semantics { contentDescription = "Ver $title" } else Modifier), x.m.long("cov"))
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Text(title, color = c, fontWeight = if (x.read) null else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!x.read) Box(Modifier.padding(end = 6.dp).size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(pal.amber).semantics { contentDescription = "Sin leer" })
+                Small(name + if (!x.read && x.progress > 0) " · leído ${pct(x.progress)}" else "", color = c, lines = 1)
             }
         }
+        if (x.here) Ico("check", Modifier.padding(12.dp).semantics { contentDescription = "Descargado" }, pal.acc) else if (s.manga.asks(x.m) && s.picked.none) IconBtn("save", "Descargar $title, $name", tint = pal.mut) { s.fetchNews(listOf(x)) }
     }
 }
-private fun <T> Estado.io2(f: () -> T): suspend () -> T = { io(f) }
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChapterRow(icon: String, title: String, sub: String, read: Boolean, onClick: () -> Unit, menu: () -> Unit) = Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = menu, onClick = onClick).padding(18.dp, 6.dp, 4.dp, 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {

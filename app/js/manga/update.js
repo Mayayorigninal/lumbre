@@ -41,7 +41,7 @@ export const refresh = async m => {
     const fresh = d.chapters.filter(c => !known.has(c.url) && !back.has(numberOf(c)))
     const lost = new Set(gone.map(c => c.url)), read = followed && cur.read?.filter(u => lost.has(u))
     const again = read?.length ? match({ ...cur, chapters: gone, read }, d.chapters).read : []
-    const next = { ...m, ...followed ? cur : {}, ...d, title: d.title || m.title, ...again.length && { read: [...new Set([...cur.read, ...again])] } }
+    const next = { ...m, ...followed ? cur : {}, ...d, title: followed && cur.title || d.title || m.title, ...again.length && { read: [...new Set([...cur.read, ...again])] } }
     if (known.size && fresh.length) next.news = [...fresh.map(c => ({ url: c.url, t: Date.now() })), ...next.news ?? []].slice(0, 30)
     if (followed) {
         if (known.size) await addSeen(fresh.map(c => keyOf(m.id, c.url)))

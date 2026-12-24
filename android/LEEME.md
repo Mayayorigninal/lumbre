@@ -37,6 +37,9 @@ Objetivo: que gaste lo mínimo en un móvil ARM modesto (debe ir en Android 8 co
   La pantalla que se deja marcar dice qué enseña en `picked.all`.
   Dentro de una serie, además, el libro pulsado se arrastra a su sitio (`Orden`): si se suelta sin moverlo, queda marcado. Los números salen de `numbersFor` (`nucleo/Fichas.kt`).
 - Ocultar desde una ficha se pregunta, y lo que quita algo de la vista ofrece deshacerlo (`undo`): en la 0.6.0 dos toques seguidos en la lista caían en «Ocultar» y el manga «desaparecía».
+- El orden de fábrica de «Mi lista» (`sortMangas`) no puede depender de nada que cambie al leer, y un manga seguido conserva su título aunque la web lo cambie (`refreshed`): si no, se mueve de sitio y parece que se ha perdido.
+- «Actualizaciones» (`NewsTab`) sigue a la de Mihon: `news` de cada manga por días. Buscar sigue siendo cosa del usuario, salvo los mangas vigilados.
+- Ocultar sin PIN no protege nada: se ofrece ponerlo al ocultar y al cerrar (`offerPin`).
 - Añadir una sección al menú: `SECTIONS` en `ui/App.kt`. Una pantalla dentro de «Manga»: una clase `Pantalla` en `MangaUi.kt`.
 
 - Un capítulo que se lee sin descargar es un registro de `books` con `online: true` y sin archivo. Es la única excepción a «el id es la huella del archivo»: sale del manga y la

@@ -123,9 +123,9 @@ fun Estado.menu(title: String, options: List<Option?>) = sheet(title) { close ->
         if (o.on) Ico("check", tint = pal.amber)
     }
 }
-suspend fun Estado.confirm(title: String, text: String, yes: String = "Aceptar", danger: Boolean = false): Boolean {
+suspend fun Estado.confirm(title: String, text: String, yes: String = "Aceptar", danger: Boolean = false, no: String = "Cancelar"): Boolean {
     val r = CompletableDeferred<Boolean>()
-    sheet(title, dialog = true, onClose = { r.complete(false) }, actions = { close -> TextButton(close) { Text("Cancelar") }; Main(yes, danger = danger) { r.complete(true); close() } }) { Text(text) }
+    sheet(title, dialog = true, onClose = { r.complete(false) }, actions = { close -> TextButton(close) { Text(no) }; Main(yes, danger = danger) { r.complete(true); close() } }) { Text(text) }
     return r.await()
 }
 /** Pide un texto; null si se cancela. `check` devuelve un mensaje de error si no vale. */

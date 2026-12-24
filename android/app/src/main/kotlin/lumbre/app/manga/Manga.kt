@@ -55,17 +55,20 @@ class Manga(private val app: Lumbre) {
     /** ¿Tiene una web donde preguntar? Lo que solo está en un dispositivo y lo que viene de Kotatsu sin enlazar, no. */
     fun asks(m: Rec) = m.str("source").let { it != HERE && it?.startsWith(KOTATSU) != true }
     private var working: Job? = null
+    /** Cuándo se buscó por última vez en toda la lista, a mano o sola. */
+    fun lastSearch(): Long = (db.local("mangaLast") as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() ?: 0
+    private fun searched() = db.setLocal("mangaLast", j(System.currentTimeMillis()))
     /** Los de `ids` o todos, porque lo pide el usuario. `said`: qué decir al acabar si son recién añadidos. */
     fun refreshAll(ids: List<String>? = null, said: String? = null) { val before = working; if (ids == null && before?.isActive == true) return; working = app.scope.launch {
         try {
-            before?.join(); if (ids == null) here.forget(); val list = ids ?: db.summaries().filter { asks(it) || it.str("source") == HERE && here.has(it.str("url")) }.map { it.id }; val r = lista.run(list, { !isActive }) { step = "Buscando capítulos nuevos: ${it + 1} de ${list.size}" }; step = null
+            before?.join(); if (ids == null) here.forget(); val list = ids ?: db.summaries().filter { asks(it) || it.str("source") == HERE && here.has(it.str("url")) }.map { it.id }; val r = lista.run(list, { !isActive }) { step = "Buscando capítulos nuevos: ${it + 1} de ${list.size}" }; step = null; if (ids == null && isActive) searched()
             tell(if (said != null) said + (if (r.bad > 0) " · ${r.bad} sin respuesta: se reintentará al abrirlos" else "") else (if (r.n > 0) newCount(r.n) else "No hay capítulos nuevos") + if (r.bad > 0) " · ${r.bad} sin respuesta" else ""); after(r.found)
         } catch (e: CancellationException) { throw e } catch (e: Exception) { tell(why(e)) } finally { step = null }
     } }
     /** Al abrir Lumbre: los que tocan. Sin conexión lo deja para la próxima vez. */
     fun autoUpdate() { if (working?.isActive == true || !online()) return; working = app.scope.launch {
         val list = duties(); if (list.isEmpty()) return@launch
-        val r = lista.run(list, { !isActive || app.reading }); if (r.n > 0) { announce(r.found); after(r.found) }
+        val r = lista.run(list, { !isActive || app.reading }); searched(); if (r.n > 0) { announce(r.found); after(r.found) }
         if (!app.reading) dailyExtensions()?.let { if (r.n == 0) tell(it) }
     } }
     private fun announce(found: List<News>) { val l = found.map { f -> newsLine(f.manga.str("title") ?: "", f.fresh.map { it.str("name") ?: "" }, !shown(f.manga)) }; tell(if (l.size == 1) "${l[0].first}: ${l[0].second}" else "${newCount(found.sumOf { it.fresh.size })} en ${l.size} mangas") }
@@ -87,7 +90,7 @@ class Manga(private val app: Lumbre) {
         if (local("mangaWifi") && metered()) return out
         // Android detiene el trabajo a los 10 minutos: lo que quede se mira la próxima vez
         val stop = { stopped() || System.currentTimeMillis() - start > 8 * 60_000 }
-        val list = duties(start); val duty = list.isNotEmpty(); halted = false; val found = if (duty) lista.run(list, stop).found else emptyList()
+        val list = duties(start); val duty = list.isNotEmpty(); halted = false; val found = if (duty) lista.run(list, stop).found.also { searched() } else emptyList()
         for (n in found) if (n.untold.isNotEmpty()) out += newsLine(n.manga.str("title") ?: "", n.untold.map { it.str("name") ?: "" }, isHidden(n.manga))
         if (!stop() && duty) dailyExtensions(start)?.let(extra)
         if (local("mangaDownload") && !metered()) for (n in found) for (c in n.fresh.asReversed()) { if (stop()) return out; try { fetch(n.manga, c) } catch (e: Exception) { Log.w("Lumbre", "Vigilante: descarga", e) } }

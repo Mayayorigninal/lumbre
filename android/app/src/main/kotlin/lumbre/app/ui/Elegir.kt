@@ -95,7 +95,7 @@ fun PickBar(s: Estado, sec: Sec) {
             TextButton({ s.picked.every() }) { Text(if (s.picked.has(s.picked.all.flatten())) "Ninguno" else "Todos") }
         }
         val top = s.trail.lastOrNull()
-        Chips { when { sec.view == null -> BookActions(s, sec.id == "trash"); top is EnFuente -> SourceActions(s, top); top == null && s.tab == "list" -> MangaActions(s); top == null && s.tab == "here" -> HereActions(s) } }
+        Chips { when { sec.view == null -> BookActions(s, sec.id == "trash"); top is EnFuente -> SourceActions(s, top); top == null && s.tab == "list" -> MangaActions(s); top == null && s.tab == "here" -> HereActions(s); top == null && s.tab == "news" -> NewsActions(s) } }
     }
 }
 
@@ -228,7 +228,19 @@ private fun MangaActions(s: Estado) {
 private suspend fun Estado.readAll(ids: List<String>, on: Boolean) = io { for (id in ids) manga.lista.live(id)?.let { m -> manga.lista.markRead(id, m.objs("chapters").mapNotNull { it.str("url") }, on) } }
 const val HIDDEN = "Ocultos. No se han borrado: están en «Ocultas», dentro de «Mi lista»."
 /** Oculta y deja deshacerlo; `f` devuelve cómo. */
-fun Estado.hideMangas(f: () -> () -> Unit) = task { undo(HIDDEN, io(f)) }
+fun Estado.hideMangas(f: () -> () -> Unit) = task { val back = io(f); offerPin(); undo(HIDDEN, back) }
+
+// ---- Actualizaciones ----
+
+@Composable
+private fun NewsActions(s: Estado) {
+    val l = s.news.filter { it.key in s.picked.ids }; val done = { s.picked.clear() }; if (l.isEmpty()) return
+    val mark = { on: Boolean -> done(); s.task { s.io { for ((id, x) in l.groupBy { it.m.id }) s.manga.lista.markRead(id, x.map { it.url }, on) } }; Unit }
+    if (l.any { !it.read }) Chip("Marcar como leídos", icon = "check") { mark(true) }; if (l.any { it.read }) Chip("Marcar como no leídos", icon = "undo") { mark(false) }
+    val get = l.filter { !it.here && s.manga.asks(it.m) }; if (get.isNotEmpty()) Chip("Descargar", icon = "save") { done(); s.fetchNews(get) }
+    val drop = l.filter { it.here && s.manga.asks(it.m) }; if (drop.isNotEmpty()) Chip("Borrar la descarga", icon = "trash") { done(); s.task { s.io { for (x in drop) s.db.dropFile(x.book!!) }; s.toast("Descargas borradas") } }
+    l.map { it.m.id }.distinct().singleOrNull()?.let { Chip("Ver el manga", icon = "book") { done(); s.openManga(l[0].m) } }
+}
 
 // ---- En este dispositivo y en una fuente ----
 

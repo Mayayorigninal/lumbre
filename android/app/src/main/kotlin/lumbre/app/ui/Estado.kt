@@ -26,6 +26,8 @@ class Estado(val app: Lumbre, val scope: CoroutineScope) {
     val sheets = mutableStateListOf<Sheet>()
     /** Lo marcado para hacer algo con todo a la vez (Elegir.kt). */
     val picked = Eleccion()
+    /** Lo que enseña «Actualizaciones», para saber qué es cada cosa marcada. */
+    var news by mutableStateOf<List<Nuevo>>(emptyList())
     val snack = SnackbarHostState()
     var busy by mutableStateOf<String?>(null)
     /** El libro abierto en el lector. */

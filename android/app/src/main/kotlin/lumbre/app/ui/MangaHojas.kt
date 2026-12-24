@@ -89,7 +89,14 @@ private suspend fun Estado.newPin() {
     val a = prompt("PIN nuevo", yes = "Seguir", label = "PIN", pin = true, text = "Evita miradas, pero no cifra nada: quien pueda abrir una copia de seguridad verá lo que hay. Vale para todos tus dispositivos sincronizados.") { if (Regex("^\\d{4,}$").matches(it)) null else "Usa al menos 4 números" } ?: return
     if (prompt("Repite el PIN", label = "PIN", pin = true) { if (it == a) null else "No coincide con el primero" } != null) { io { manga.setPin(a) }; toast("PIN guardado") }
 }
-private fun Estado.pinMenu() = task {
+/** Sin PIN, ocultar solo quita de la vista: se ofrece ponerlo, hasta que se diga que no. */
+suspend fun Estado.offerPin() {
+    if (manga.hasPin || prefs.local("noPin")) return
+    if (confirm("¿Proteger las ocultas con un PIN?", "Sin PIN, quien coja este dispositivo puede abrirlas pulsando «Ocultas». También puedes ponerlo después: abre las ocultas y pulsa «Poner PIN».", "Poner PIN", no = "Ahora no")) newPin() else prefs.saveLocal("noPin" to j(true))
+}
+/** Cierra las ocultas y dice cómo quedan. */
+fun Estado.closeHidden() = task { io { manga.lock() }; offerPin(); toast(if (manga.hasPin) "Ocultas cerradas. Para abrirlas hará falta el PIN." else "Ocultas cerradas, pero sin PIN: cualquiera puede volver a abrirlas.") }
+fun Estado.pinMenu() = task {
     if (!manga.hasPin) { newPin(); return@task }; if (!unlock()) return@task
     menu("PIN de las ocultas", listOf(Option("edit", "Cambiar el PIN") { task { newPin() } }, Option("trash", "Quitar el PIN") { task { io { manga.setPin(null) }; toast("PIN quitado") } }))
 }
@@ -122,7 +129,7 @@ fun Estado.catsSheet() = sheet("Categorías") { Column(Modifier.padding(horizont
         Text(n, Modifier.weight(1f)); Small("${l.count { m -> n in m.strs("cats") && manga.shown(m) }}${if (off) " · oculta" else ""}")
         IconBtn("more", "Opciones de $n", tint = pal.mut) { menu(n, listOf(Option("list", "Elegir mangas") { chooseFor(n) }, Option("edit", "Cambiar el nombre") { task { askCat("Cambiar el nombre", n)?.let { to -> io { manga.renameCat(n, to) } } } },
             if (i > 0) Option("up", "Subir") { move(n, -1) } else null, if (i < names.lastIndex) Option("down", "Bajar") { move(n, 1) } else null,
-            if (off) Option("lock", "Dejar de ocultar") { manga.hideCat(n, false) } else Option("lock", "Ocultar") { task { if (confirm("Ocultar la categoría", "Los mangas de «$n» y sus capítulos dejarán de verse en Lumbre, y sus avisos no dirán el título. Para verlos, pulsa «Ocultas» en tu lista.", "Ocultar")) { manga.hideCat(n, true); toast(if (manga.hasPin) "Categoría oculta" else "Categoría oculta. Aquí mismo puedes ponerle un PIN.") } } },
+            if (off) Option("lock", "Dejar de ocultar") { manga.hideCat(n, false) } else Option("lock", "Ocultar") { task { if (confirm("Ocultar la categoría", "Los mangas de «$n» y sus capítulos dejarán de verse en Lumbre, y sus avisos no dirán el título. Para verlos, pulsa «Ocultas» en tu lista.", "Ocultar")) { manga.hideCat(n, true); offerPin(); toast("Categoría oculta") } } },
             Option("trash", "Quitar la categoría") { task { if (confirm("Quitar la categoría", "«$n» desaparecerá. Sus mangas siguen en tu lista${if (off) " y volverán a verse" else ""}.", "Quitar")) io { manga.renameCat(n, null); manga.hideCat(n, false) } } })) }
     }
     Line("Nueva categoría") { task { val n = askCat("Nueva categoría") ?: return@task; io { manga.order(manga.cats() + n) }; chooseFor(n) } }

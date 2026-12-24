@@ -123,4 +123,8 @@ class MangaTest {
         assertTrue(resetCover(a, "books", "l")); assertTrue(resetCover(a, "mangas", "1:/m")); all(); assertEquals("original" to "original", text(a, "l") to text(b, "l")); assertEquals("fuente" to "fuente b", text(a, key) to text(b, key)); assertTrue(File(d.dir, "covers").list()!!.none { "~" in it })
         setOwnCover(a, "books", "l", "x".toByteArray()); all(); a.tombstone("books", "l"); all(); assertNull(b.cover("l")); assertTrue(File(d.dir, "covers").list()!!.none { it.startsWith("l") })
     }
+    @Test fun `un manga seguido conserva su titulo`() {
+        val d = obj("""{"title":"Otro nombre"}""").with("chapters" to chapters("/1" to 1.0)); val m = obj("""{"id":"1:/m","title":"Uno"}""")
+        assertEquals("Uno", refreshed(m, m, d).manga.str("title")); assertEquals("Otro nombre", refreshed(m, null, d).manga.str("title")); assertEquals("Otro nombre", refreshed(m, m.with("title" to j("")), d).manga.str("title"))
+    }
 }

@@ -93,6 +93,11 @@ class BaseTest {
         assertEquals(setOf(k.url), mg.hiddenSeries()); back(); assertTrue(mg.hiddenSeries().isEmpty()); assertNull(mg.lista.live(mangaId(HERE, k.url)))
         assertEquals(1, mg.followSeries(listOf(k)).size); assertEquals(0, mg.followSeries(listOf(k)).size); mg.hideCat("Secreta", false); for (m in db.live("mangas")) db.tombstone("mangas", m.id); mg.here.forget()
     }
+    @Test fun `leer no mueve los mangas de sitio`() {
+        val m = { id: String, t: String, fresh: Int, added: Int -> JsonObject(mapOf("id" to j(id), "title" to j(t), "fresh" to j(fresh), "added" to j(added))) }; val l = listOf(m("c", "Zorro", 3, 1), m("b", "Capítulo 10", 0, 3), m("a", "Capítulo 2", 0, 2))
+        val by = { how: String, x: List<Rec> -> lumbre.app.ui.sortMangas(x, how, mapOf("b" to 9L)).map { it.id } }
+        assertEquals(listOf("a", "b", "c"), by("title", l)); assertEquals(by("title", l), by("title", l.map { it.with("fresh" to j(0)) })); assertEquals(listOf("c", "a", "b"), by("fresh", l)); assertEquals(listOf("b", "a", "c"), by("read", l)); assertEquals(listOf("b", "a", "c"), by("added", l))
+    }
     @Test fun `marcar varios`() {
         val e = lumbre.app.ui.Eleccion(); e.all = listOf(listOf("a"), listOf("b", "c"), listOf("d"), listOf("e")); e.hold(e.all[0]); assertEquals(setOf("a"), e.ids.toSet())
         e.toggle(e.all[1]); assertEquals(3, e.size); assertTrue(e.has(e.all[1])); e.toggle(e.all[1]); assertEquals(setOf("a"), e.ids.toSet())

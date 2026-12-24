@@ -156,6 +156,7 @@ private fun TopBar(s: Estado, sec: Sec, menu: () -> Unit) = CompositionLocalProv
             if (s.trail.isNotEmpty()) IconBtn("back", "Volver") { s.trail.removeAt(s.trail.lastIndex) } else if (s.group != null) IconBtn("back", "Volver") { s.group = null } else IconBtn("menu", "Menú", onClick = menu)
             Text(s.trail.lastOrNull()?.title ?: s.group ?: sec.name, Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sec.view == null || sec.id in setOf("quotes", "words", "files", "downloads", "places") || sec.id == "manga" && s.trail.isEmpty()) IconBtn("search", "Buscar") { s.query = "" }
+            if (sec.id == "manga" && s.trail.isEmpty() && s.tab == "list") IconBtn("sort", "Ordenar la lista") { s.mangaOrder() }
             if (sec.view == null) IconBtn("sort", "Ver y ordenar") { s.viewMenu() }
         }
     }
