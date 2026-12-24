@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 class Vigilante(c: Context, p: WorkerParameters) : Worker(c, p) {
     override fun doWork(): Result {
         val app = applicationContext as Lumbre
-        if (app.visible) return Result.success() // la app ya se ocupa
+        if (app.visible || !app.tareas.idle) return Result.success() // la app ya se ocupa
         val news = app.manga.background({ if (app.manga.local("mangaNotify")) extensions(app, it) }) { isStopped }
         if (news.isNotEmpty() && app.manga.local("mangaNotify")) notify(app, news)
         return Result.success()

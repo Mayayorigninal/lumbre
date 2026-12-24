@@ -80,7 +80,7 @@ fun Estado.prefSheet(source: Rec, done: () -> Unit) {
 /** Enseña las ocultas; pide el PIN si hace falta. */
 suspend fun Estado.unlock(): Boolean {
     if (app.hiddenOpen) return true; if (!manga.hasPin) return io { manga.open(null) }
-    return prompt("Categorías ocultas", yes = "Abrir", label = "PIN", pin = true, extra = { close -> TextButton({ task {
+    return prompt("Ver lo oculto", yes = "Abrir", label = "PIN", pin = true, extra = { close -> TextButton({ task {
         if (io { manga.resetAt() } == 0L && !confirm("He olvidado el PIN", "Por seguridad hay que esperar 24 horas. Después, pulsa aquí otra vez y el PIN se quitará. Si antes escribes el correcto, la espera se anula.", "Empezar la espera")) return@task
         val at = io { manga.forgot() }; if (at > 0) toast("Podrás quitar el PIN el ${SimpleDateFormat("EEEE, HH:mm", Locale("es")).format(Date(at))}", true) else { close(); toast("PIN quitado. Ya puedes abrir las ocultas.") }
     } }) { Text("He olvidado el PIN") } }) { if (io { manga.open(it) }) null else "Ese no es el PIN" } != null
@@ -92,13 +92,13 @@ private suspend fun Estado.newPin() {
 /** Sin PIN, ocultar solo quita de la vista: se ofrece ponerlo, hasta que se diga que no. */
 suspend fun Estado.offerPin() {
     if (manga.hasPin || prefs.local("noPin")) return
-    if (confirm("¿Proteger las ocultas con un PIN?", "Sin PIN, quien coja este dispositivo puede abrirlas pulsando «Ocultas». También puedes ponerlo después: abre las ocultas y pulsa «Poner PIN».", "Poner PIN", no = "Ahora no")) newPin() else prefs.saveLocal("noPin" to j(true))
+    if (confirm("¿Proteger lo oculto con un PIN?", "Sin PIN, quien coja este dispositivo puede abrir lo oculto con un toque. Vale para mangas, libros y documentos. También puedes ponerlo después: abre lo oculto y pulsa «Poner PIN».", "Poner PIN", no = "Ahora no")) newPin() else prefs.saveLocal("noPin" to j(true))
 }
 /** Cierra las ocultas y dice cómo quedan. */
-fun Estado.closeHidden() = task { io { manga.lock() }; offerPin(); toast(if (manga.hasPin) "Ocultas cerradas. Para abrirlas hará falta el PIN." else "Ocultas cerradas, pero sin PIN: cualquiera puede volver a abrirlas.") }
+fun Estado.closeHidden() = task { io { manga.lock() }; offerPin(); toast(if (manga.hasPin) "Lo oculto queda cerrado. Para abrirlo hará falta el PIN." else "Lo oculto queda cerrado, pero sin PIN: cualquiera puede volver a abrirlo.") }
 fun Estado.pinMenu() = task {
     if (!manga.hasPin) { newPin(); return@task }; if (!unlock()) return@task
-    menu("PIN de las ocultas", listOf(Option("edit", "Cambiar el PIN") { task { newPin() } }, Option("trash", "Quitar el PIN") { task { io { manga.setPin(null) }; toast("PIN quitado") } }))
+    menu("PIN de lo oculto", listOf(Option("edit", "Cambiar el PIN") { task { newPin() } }, Option("trash", "Quitar el PIN") { task { io { manga.setPin(null) }; toast("PIN quitado") } }))
 }
 private suspend fun Estado.askCat(title: String, value: String = ""): String? = prompt(title, value, label = "Nombre") { n -> if (n != value && n in io { manga.cats() }) "Ya hay una categoría con ese nombre" else null }?.takeIf { it.isNotEmpty() && it != value }
 /** Marcar mangas de la lista. */
@@ -154,13 +154,14 @@ fun Estado.autoSheet() = sheet("Avisos y búsqueda automática") { Column(Modifi
 // ---- AniList ----
 
 fun Estado.aniSheet() {
-    val a = manga.ani.account(); if (!manga.ani.ready) return aniConnect(a); val busy = mutableStateOf(false)
+    val a = manga.ani.account(); if (!manga.ani.ready) return aniConnect(a)
     sheet("AniList") { close -> Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         val n by produceState(0 to 0) { value = withContext(Dispatchers.IO) { db.summaries().filter(manga::shown).let { l -> l.count { (it["track"] as? JsonObject)?.yes("id") == true } to l.size } } }
         Text("Conectado como ${(a!!["user"] as? JsonObject)?.str("name")}"); Small("${n.first} de ${n.second} mangas enlazados. Lo que lees aquí sube a AniList, y lo que otra app apunte allí se marca aquí como leído.")
-        Main("Enlazar y sincronizar ahora", enabled = !busy.value) { busy.value = true; task { try {
-            val left = io { manga.ani.linkAll { i, t -> manga.step = "Buscando en AniList: ${i + 1} de $t" }.also { manga.ani.sync() } }.map { if (manga.shown(it)) it.str("title") else "uno oculto" }; close()
-            toast(if (left.isEmpty()) "Todo al día" else "Quedan ${left.size} por enlazar a mano desde su ficha: ${left.take(3).joinToString(", ")}${if (left.size > 3) "…" else ""}", true) } finally { busy.value = false; manga.step = null } } }
+        Main("Enlazar y sincronizar ahora", enabled = app.tareas.of("anilist") == null) { close(); app.tareas.run("anilist", "Buscando en AniList") {
+            val left = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { manga.ani.linkAll { i, t -> at(i + 1, t) }.also { text = "Sincronizando con AniList…"; part = null; manga.ani.sync() } }.map { if (manga.isHidden(it)) "uno oculto" else it.str("title") }
+            if (left.isEmpty()) "Todo al día" else "Quedan ${left.size} por enlazar a mano desde su ficha: ${left.take(3).joinToString(", ")}${if (left.size > 3) "…" else ""}"
+        } }
         Line("Desconectar") { task { if (confirm("Desconectar AniList", "Tu lista de AniList y la de Lumbre se quedan como están.", "Desconectar")) { io { manga.ani.disconnect() }; close() } } }
     } }
 }
@@ -198,7 +199,7 @@ fun Estado.pickMihon() = task {
 /** Suma una copia a la lista y explica qué falta para poder leer. */
 suspend fun Estado.restoreManga(f: java.io.File, kotatsu: Boolean) {
     busy = "Leyendo la copia…"
-    val (d, r) = try { io { val d = if (kotatsu) readKotatsu(f) else f.inputStream().use(::readMihon); d to importMihon(db, d) { busy = "Recuperando manga ${it + 1} de ${d.mangas.size}" } } } finally { busy = null }
+    val (d, r) = try { io { val d = if (kotatsu) readKotatsu(f) else f.inputStream().use(::readMihon); db.batch { for ((m, t) in d.times) db.setTime(m, t) }; d to importMihon(db, d) { busy = "Recuperando manga ${it + 1} de ${d.mangas.size}" } } } finally { busy = null }
     prefs.forget()
     val have = if (kotatsu) null else runCatching { source("sources").jsonArray.map { it.jsonObject.str("id") } to source("repos").jsonArray.map { it.jsonObject.str("url") ?: "" } }.getOrNull(); val dir = { x: String -> x.substringBeforeLast('/') } // el mismo repositorio puede figurar como index.min.json o repo.json
     val missing = d.sources.filterKeys { have == null || it !in have.first }; val repos = d.repos.filter { x -> have?.second.orEmpty().none { dir(it) == dir(x.first) } }; val n = { k: Int, a: String, b: String -> "$k ${if (k == 1) a else b}" }
@@ -210,6 +211,7 @@ suspend fun Estado.restoreManga(f: java.io.File, kotatsu: Boolean) {
             Small("Kotatsu solo guarda por dónde vas, no cada capítulo: se dan por leídos los anteriores, contando desde el 1. Lo que solo estaba en el historial queda en la categoría «$KOTATSU_HISTORY».")
         } else if (missing.isNotEmpty()) { Text("Fuentes que faltan", fontWeight = FontWeight.SemiBold); Small("Instala su extensión en «Extensiones». Hasta entonces verás la lista y lo leído, pero no podrás abrir capítulos nuevos."); Text(missing.map { it.value.ifEmpty { it.key } }.joinToString(", ")) }
         else if (d.mangas.isNotEmpty()) Main("Buscar capítulos nuevos") { close(); manga.refreshAll() }
+        if (d.times.isNotEmpty()) Small("También se ha traído el tiempo que has leído allí: está en «Estadísticas».")
         Small("No se copian la página exacta de cada capítulo, los ajustes ni las cuentas.")
     } }
 }

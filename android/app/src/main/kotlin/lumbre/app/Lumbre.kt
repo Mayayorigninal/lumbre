@@ -35,6 +35,7 @@ import lumbre.app.manga.Vigilante
 import lumbre.app.ui.App
 import lumbre.app.ui.Estado
 import lumbre.app.ui.initFinder
+import lumbre.app.ui.showTask
 
 class Lumbre : Application() {
     val db by lazy { Base(this) }
@@ -47,6 +48,10 @@ class Lumbre : Application() {
     val traslado by lazy { Traslado(this) }
     val nube by lazy { Nube(this) }
     val manga by lazy { Manga(this) }
+    val tareas by lazy { Tareas(this) }
+    val fichas by lazy { lumbre.app.ui.Fichas(this) }
+    /** Leer sin dejar rastro: ni posición, ni historial, ni leídos, ni tiempo. */
+    val incognito get() = prefs.local("incognito")
     /** ¿Hay una pantalla de Lumbre a la vista? ¿Se está leyendo? */
     @Volatile var visible = false; @Volatile var reading = false
     /** Categorías ocultas a la vista. No se guarda: al abrir la app siempre están cerradas. */
@@ -70,7 +75,7 @@ class Principal : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as Lumbre
         // tienen estados que lee la pantalla: si los creara otro hilo mientras se dibuja, Compose cerraría la app
-        app.prefs; app.nube; app.manga; mark("datos")
+        app.prefs; app.nube; app.tareas; app.manga; app.fichas; mark("datos")
         state = Estado(app, CoroutineScope(lifecycleScope.coroutineContext + AndroidUiDispatcher.Main + app.safe)) // con el reloj de fotogramas: sin él, animar desde aquí cierra la app
         val pick = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { state.importUris(it) }
         state.pickFiles = { state.task { pick.launch(arrayOf("*/*")) } }
@@ -108,6 +113,7 @@ class Principal : ComponentActivity() {
     override fun onStop() {
         super.onStop(); val app = application as Lumbre; app.visible = false; left = System.currentTimeMillis()
         if (isChangingConfigurations || app.traslado.pending) return
+        if (!app.tareas.idle) Faena.start(app) // antes de que Android ya no deje empezar nada en primer plano
         app.scope.launch { if (app.nube.ready && app.prefs.local("autoSync") && app.db.dirty()) Publicar.plan(app); Vigilante.plan(app); app.manga.tidy() }
     }
     override fun onKeyDown(code: Int, e: android.view.KeyEvent) = state.onKey?.invoke(code) == true || super.onKeyDown(code, e)
@@ -116,7 +122,7 @@ class Principal : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); received(intent) }
     /** «Abrir con Lumbre» y «Compartir». */
     private fun received(i: Intent) {
-        i.getStringExtra("section")?.let { state.go(it) }; i.getStringExtra("tab")?.let { state.tab = it }
+        i.getStringExtra("task")?.let { state.showTask(it) }; i.getStringExtra("section")?.let { state.go(it) }; i.getStringExtra("tab")?.let { state.tab = it }
         val list = when (i.action) {
             Intent.ACTION_VIEW -> listOfNotNull(i.data)
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))

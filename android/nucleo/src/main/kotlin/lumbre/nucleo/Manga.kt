@@ -20,13 +20,15 @@ fun isRead(c: Rec, read: Set<String>, b: Rec?) = c.str("url") in read || b != nu
 fun inOrder(m: Rec): List<Rec> = m.objs("chapters").asReversed()
 private fun newsKey(id: String, url: String?) = "$id#$url"
 
-/** Lo que enseñan las listas de un manga, con sus novedades y las fechas que necesita `forecast`. Cientos de estos ocupan lo que un manga entero. */
+/** Cambia al cambiar lo que lleva `summary`: los resúmenes guardados se rehacen (Base.renew). */
+const val SUMMARY = 2
+/** Lo que enseñan las listas de un manga: `count` capítulos, `left` sin leer, sus novedades y las fechas que necesita `forecast`. Cientos de estos ocupan lo que un manga entero. */
 fun summary(m: Rec): Rec {
     val chapters = m.objs("chapters"); val by = chapters.associateBy { it.str("url") }; val read = m.strs("read").toHashSet()
     val far = System.currentTimeMillis() + 60 * DAY
     val dates = chapters.asSequence().map { it.long("date") }.filter { it in 1..far }.distinctBy { startOf(it) }.sortedDescending().take(40).map { JsonObject(mapOf("date" to j(it))) }.toList()
     val keep = listOf("id", "source", "url", "title", "author", "sourceName", "cover", "cats", "fresh", "auto", "status", "track", "added", "disp", "nodisp", "cov", "lock")
-    return JsonObject(m.filterKeys { it in keep } + mapOf("count" to j(chapters.size), "chapters" to JsonArray(dates),
+    return JsonObject(m.filterKeys { it in keep } + mapOf("count" to j(chapters.size), "left" to j(chapters.count { it.str("url") !in read }), "chapters" to JsonArray(dates),
         "news" to JsonArray(m.objs("news").mapNotNull { n -> by[n.str("url")]?.let { c -> JsonObject(mapOf("url" to j(c.str("url")), "t" to j(n.long("t")), "name" to j(c.str("name")), "read" to j(c.str("url") in read))) } })))
 }
 
@@ -130,7 +132,7 @@ class Lista(val s: Store, private val f: Fuentes) {
         if (set.size != m.strs("read").size) s.put("mangas", m.with("read" to j(set)))
     }
     /** Antes de quitar un manga oculto de la lista: lo descargado tiene que seguir oculto. */
-    private fun keepHidden(m: Rec) {
+    fun keepHidden(m: Rec) {
         val hidden = (s.get("prefs", "manga")?.get("value") as? JsonObject)?.strs("hidden").orEmpty()
         if (m.strs("cats").any { it in hidden }) for (b in s.booksOf(m.id)) if (!b.yes("priv")) s.put("books", b.with("priv" to j(true)))
     }
@@ -150,6 +152,11 @@ class Lista(val s: Store, private val f: Fuentes) {
         keepHidden(old); s.tombstone("mangas", old.id); s.dropCover(coverKey(old.id))
         live(id)!!
     }
+}
+/** Apunta en el manga los capítulos que se terminaron (o dejaron de estarlo) como libros: así la lista sabe cuántos quedan sin leer los libros. */
+fun readIn(s: Store, id: String, urls: Collection<String>, on: Boolean = true) = s.batch {
+    val m = s.get("mangas", id)?.takeIf { !it.deleted } ?: return@batch; val was = m.strs("read"); val u = urls.filter { it.isNotEmpty() }.toSet(); val now = if (on) (was + u).distinct() else was - u
+    if (now.size != was.size) s.put("mangas", m.with("read" to j(now)))
 }
 /** Nombre del archivo de la portada de un manga: su id lleva barras. */
 fun coverKey(id: String) = "manga-" + java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).hex().take(40)
@@ -189,7 +196,7 @@ private class Proto(b: ByteArray, from: Int = 0, to: Int = b.size) {
     fun longs(n: Int) = f[n].orEmpty().map { it as Long }
     fun list(n: Int) = f[n].orEmpty().map { (it as Bytes).let { x -> Proto(x.b, x.from, x.to) } }
 }
-class Mihon(val mangas: List<Rec>, val cats: List<String>, val repos: List<Pair<String, String>>, val sources: Map<String, String>)
+class Mihon(val mangas: List<Rec>, val cats: List<String>, val repos: List<Pair<String, String>>, val sources: Map<String, String>, /** Cuánto se leyó allí de cada manga, en milisegundos. */ val times: Map<String, Long> = emptyMap())
 fun isMihon(f: File, name: String) = f.inputStream().use { it.read() == 0x1f && it.read() == 0x8b } || Regex("\\.(tachibk|proto)$", RegexOption.IGNORE_CASE).containsMatchIn(name)
 private fun memo(p: Proto, n: Int) = p.text(n).takeIf { it.isNotEmpty() && it != "{}" }?.let { mapOf("memo" to j(it)) }.orEmpty()
 fun readMihon(input: InputStream): Mihon = try {
@@ -197,10 +204,11 @@ fun readMihon(input: InputStream): Mihon = try {
     val r = Proto(b); val names = r.list(101).associate { "${it.long(2)}" to it.text(1) }
     // cada manga apunta el puesto de sus categorías, no su nombre
     val cats = r.list(2).map { it.long(2) to it.text(1) }.filter { it.second.isNotEmpty() }.sortedBy { it.first }.toMap()
+    val times = HashMap<String, Long>()
     val mangas = r.list(1).mapNotNull { m ->
         if (m.long(100, 1) == 0L) return@mapNotNull null // solo estaba en el historial, no en la biblioteca
         val source = "${m.long(1)}"; val url = m.text(2); if (url.isEmpty() || m.text(3).isEmpty()) return@mapNotNull null
-        val chapters = m.list(16).sortedBy { it.long(10) }
+        val chapters = m.list(16).sortedBy { it.long(10) }; m.list(104).sumOf { it.long(3).coerceIn(0, 7 * DAY) }.let { if (it > 0) times[mangaId(source, url)] = it }
         // Mihon guarda el número como float: 10.1 llega como 10.100000381
         fun num(c: Proto) = c.text(15).toDoubleOrNull()?.takeIf { it.isFinite() } ?: (Math.round(c.float(9) * 1000) / 1000.0)
         val ani = m.list(18).firstOrNull { it.long(1) == 2L }; val media = ani?.let { it.long(3).takeIf { n -> n != 0L } ?: it.long(100) } ?: 0
@@ -215,7 +223,7 @@ fun readMihon(input: InputStream): Mihon = try {
     // las versiones antiguas guardaban solo la carpeta del repositorio
     val repos = r.list(106).map { it.text(1) to it.text(2) }.filter { Regex("^https?://").containsMatchIn(it.first) }.map { (u, n) -> (if (Regex("//[^/]+/.*\\.\\w+$").containsMatchIn(u)) u else u.trimEnd('/') + "/index.min.json") to n }
     val used = mangas.mapTo(HashSet()) { it.str("source") }
-    Mihon(mangas, cats.values.distinct(), repos, names.filterKeys { it in used })
+    Mihon(mangas, cats.values.distinct(), repos, names.filterKeys { it in used }, times)
 } catch (e: Exception) { throw Exception("El archivo no es una copia de Mihon o está dañado", e) }
 
 class Merged(val added: Int, val merged: Int, val read: Int)

@@ -47,6 +47,7 @@ fun Estado.bookMenu(b: Item) {
         Option("palette", "Carátula") { coverMenu("books", b.id, b.title) },
         if (b.manga == null && !isComic(b.format)) Option(if (b.doc) "books" else "note", if (b.doc) "Es un libro: pasar a Libros" else "Es un documento: pasar a Documentos") { task { io { lib.update(b.id, "kind" to j(if (b.doc) "book" else "doc")) }; toast(if (b.doc) "Está en Libros" else "Está en Documentos") } } else null,
         Option("layers", "Colecciones") { editCollections(listOf(b)) },
+        if (b.id in veiled) Option("lock", "Dejar de ocultar") { showBooks(listOf(b)) } else Option("lock", if (b.manga != null) "Ocultar este manga" else "Ocultar") { hideBooks(listOf(b)) },
         Option("user", "Modo niños", b.kid) { task { io { lib.update(b.id, "kid" to j(!b.kid)) }; toast(if (b.kid) "Quitado del modo niños" else "Visible en el modo niños") } },
         if (local) Option("save", "Guardar una copia del archivo") { task {
             val f = io { db.file(b.id) } ?: throw Exception("El archivo ya no está en su carpeta")

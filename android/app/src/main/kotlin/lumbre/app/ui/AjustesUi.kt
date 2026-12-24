@@ -30,5 +30,5 @@ fun SettingsView(s: Estado) = Column(Modifier.fillMaxSize().verticalScroll(remem
         Small("Sin copiarlos ocupan la mitad, pero si borras el archivo original el libro deja de poder abrirse en este dispositivo.")
         Line("Buscar libros ahora") { s.searchBooks() }
     }
-    Section("Lumbre 0.6.0") { Small("Software libre con licencia GPL-3.0 o posterior. Usa foliate-js, PDFium, libarchive, OkHttp y, para el manga, código de Mihon.") }
+    Section("Lumbre ${s.app.packageManager.getPackageInfo(s.app.packageName, 0).versionName}") { Small("Software libre con licencia GPL-3.0 o posterior. Usa foliate-js, PDFium, libarchive, OkHttp y, para el manga, código de Mihon.") }
 }

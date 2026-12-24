@@ -20,9 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import lumbre.app.datos.BY_NAME
 import lumbre.app.datos.fold
@@ -129,23 +127,26 @@ private fun Pane(s: Estado, m: Rec, c: Rec, i: Int, big: Boolean, modifier: Modi
 
 // ---- Varios mangas a la vez ----
 
-private fun Estado.searchMany(p: EnVarios, list: List<String>) { p.tries.clear(); p.job = scope.launch { try {
+/** La pantalla de cambiar varios: la que tenga algo a medias, o una nueva. Sale de la actividad para no perderse al cerrarla. */
+private var unfinished: EnVarios? = null
+fun Estado.many(): EnVarios = unfinished?.takeIf { it.tries.isNotEmpty() || it.job != null } ?: EnVarios().also { unfinished = it }
+private fun Estado.searchMany(p: EnVarios, list: List<String>) { unfinished = p; p.tries.clear(); p.job = Job(); task { askTasks() }; app.tareas.run("fuentes", "Buscando en otras fuentes") { try { withContext(Dispatchers.Main) {
     val l = moveSources(); p.tries += io { list.mapNotNull { manga.lista.live(it) } }.map(::Intento)
-    for (t in p.tries.toList()) { t.state = "busy"; val all = ArrayList<Vez>(); var bad = 0
+    val mine = p.tries.toList(); for ((i, t) in mine.withIndex()) { at(i + 1, mine.size); t.state = "busy"; val all = ArrayList<Vez>(); var bad = 0
         manga.findAll(t.m, l.filter { it.id != t.m.str("source") }) { _, r -> r.onSuccess { if (it != null) all += it }.onFailure { bad++ } }
         t.found = all.sortedWith(compareByDescending<Vez> { it.sure }.thenBy(BEST) { it.s }.thenBy { v -> l.indexOf(v.source) }).firstOrNull(); t.state = if (t.found == null) (if (bad > 0) "bad" else "none") else "done"
         // marcado solo lo que no tiene duda: mismo título y no se pierde nada
         t.on = t.found?.let { it.sure && (it.s.top ?: 0.0) >= (t.s.top ?: 0.0) && it.s.gaps <= t.s.gaps } == true }
-} finally { p.job = null } } }
+    }; "Aparecen en otra fuente ${p.tries.count { it.found != null }} de ${p.tries.size}. Elige cuáles pasar." } finally { p.job = null; for (x in p.tries.toList()) if (x.state in setOf("wait", "busy")) p.tries -= x } } }
 /** Desde «Mi lista»: los ya marcados. */
-fun Estado.searchOthers(ids: List<String>) { val p = EnVarios(); trail += p; searchMany(p, ids) }
+fun Estado.searchOthers(ids: List<String>) { if (app.tareas.of("fuentes") != null) { toast("Ya hay una búsqueda en marcha: espera a que acabe o párala", true); return }; val p = EnVarios(); trail += p; searchMany(p, ids) }
 private fun Estado.moveMany(p: EnVarios, l: List<Intento>) = task {
-    if (!confirm("Pasar ${l.size} de fuente", "Se conservan lo leído, las categorías, AniList y lo descargado. Los de la fuente de ahora saldrán de tu lista.", "Pasar")) return@task
+    if (confirm("Pasar ${l.size} de fuente", "Se conservan lo leído, las categorías, AniList y lo descargado. Los de la fuente de ahora saldrán de tu lista.", "Pasar")) app.tareas.run("fuentes", "Pasando de fuente") {
     var n = 0; val bad = ArrayList<String>()
-    try { for ((i, t) in l.withIndex()) { p.moving = "Pasando ${i + 1} de ${l.size}"; val v = t.found ?: continue
-        try { io { manga.here.pin(t.m.id); manga.lista.migrate(manga.lista.live(t.m.id) ?: error("ya no está en tu lista"), v.m, v.d) }; p.tries -= t; n++ } catch (e: CancellationException) { throw e } catch (e: Exception) { bad += t.m.str("title") ?: "" } } } finally { p.moving = null }
-    toast(if (bad.isEmpty()) "Pasados: $n" else "Pasados: $n · no se pudo con ${bad.joinToString(", ")}", bad.isNotEmpty())
-}
+    try { for ((i, t) in l.withIndex()) { currentCoroutineContext().ensureActive(); at(i + 1, l.size); p.moving = "Pasando ${i + 1} de ${l.size}"; val v = t.found ?: continue
+        try { withContext(NonCancellable) { io { manga.here.pin(t.m.id); manga.lista.migrate(manga.lista.live(t.m.id) ?: error("ya no está en tu lista"), v.m, v.d) } }; p.tries -= t; n++ } catch (e: CancellationException) { throw e } catch (e: Exception) { bad += if (manga.isHidden(t.m)) "uno oculto" else t.m.str("title") ?: "" } } } finally { p.moving = null }
+    if (bad.isEmpty()) "Pasados: $n" else "Pasados: $n · no se pudo con ${bad.joinToString(", ")}"
+} }
 @Composable
 fun ManyScreen(s: Estado, p: EnVarios) {
     val q = fold(s.query ?: ""); if (p.tries.isEmpty() && p.job == null) {
@@ -165,8 +166,8 @@ fun ManyScreen(s: Estado, p: EnVarios) {
     val busy = p.job != null; val ready = p.tries.count { it.state !in setOf("wait", "busy") }
     val see = p.tries.filter { t -> q in fold(t.m.str("title") ?: "") && !(p.hideNone && t.state in setOf("none", "bad")) && !(p.onlyMore && t.found != null && (t.found!!.s.top ?: 0.0) <= (t.s.top ?: 0.0)) }; val go = see.filter { it.on && it.found != null }
     Column(Modifier.fillMaxSize()) {
-        Small(p.moving ?: if (busy) "Buscando: $ready de ${p.tries.size}" else "Marca los que quieras pasar. Vienen marcados los que tienen el mismo título y no pierden capítulos.", Modifier.padding(18.dp, 10.dp))
-        Chips { Chip("Esconder los que no aparecen", p.hideNone) { p.hideNone = !p.hideNone }; Chip("Solo los que ganan capítulos", p.onlyMore) { p.onlyMore = !p.onlyMore }; if (busy) Chip("Parar") { p.job?.cancel(); for (t in p.tries.toList()) if (t.state in setOf("wait", "busy")) p.tries -= t } else Chip("Elegir otros") { p.tries.clear() } }
+        Small(p.moving ?: if (busy) "Buscando: $ready de ${p.tries.size}. Puedes salir de aquí: seguirá en segundo plano." else "Marca los que quieras pasar. Vienen marcados los que tienen el mismo título y no pierden capítulos.", Modifier.padding(18.dp, 10.dp))
+        Chips { Chip("Esconder los que no aparecen", p.hideNone) { p.hideNone = !p.hideNone }; Chip("Solo los que ganan capítulos", p.onlyMore) { p.onlyMore = !p.onlyMore }; if (busy) Chip("Parar") { s.app.tareas.of("fuentes")?.let(s.app.tareas::stop) } else Chip("Elegir otros") { p.tries.clear() } }
         LazyColumn(Modifier.weight(1f)) { items(see, { it.m.id }) { t -> val v = t.found
             Row(Modifier.fillMaxWidth().clickable(v != null) { t.on = !t.on }.padding(18.dp, 8.dp, 4.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

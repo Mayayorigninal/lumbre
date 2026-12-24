@@ -68,16 +68,17 @@ fun Reader(s: Estado, open: Estado.Open) {
     val activity = LocalActivity.current!!; var l by remember { mutableStateOf<Lector?>(null) }
     var asking by remember { mutableStateOf(false) }; var bad by remember { mutableStateOf<Throwable?>(null) }; var turn by remember { mutableIntStateOf(0) }; var from by remember { mutableStateOf<Pair<Rec, String>?>(null) }
     LaunchedEffect(open, turn) {
-        val b = s.io { s.db.get("books", open.id)?.takeIf { !it.deleted } }; var f = s.io { s.db.file(open.id) }
+        if (s.app.incognito && turn == 0) s.toast("Modo incógnito: no se guardará por dónde vas")
+        val b = open.book ?: s.io { s.db.get("books", open.id)?.takeIf { !it.deleted } }; var f = s.io { s.db.file(open.id) }
         if (b != null && f == null && b.str("manga") != null && b.id !in s.remote) {
-            val m = s.io { s.manga.lista.live(b.str("manga")!!) }; val c = m?.objs("chapters")?.firstOrNull { it.str("url") == b.str("chapter") }
+            val m = s.io { s.manga.lista.live(b.str("manga")!!) } ?: open.manga; val c = m?.objs("chapters")?.firstOrNull { it.str("url") == b.str("chapter") }
             if (m != null && c != null) {
                 asking = true; from = m to c.str("url")!!; bad = null
                 try {
                     s.io { s.manga.ready(m, c) }?.takeIf { it != b.id }?.let { s.open(it, open.at ?: b.str("cfi")); return@LaunchedEffect }
                     val h = s.manga.sheets(m, c); val n = h.count(again = turn > 0)
                     val pages = Enlinea(h, n, s.manga, s.scope, { p -> s.cover(b.id, p) }) { s.openWeb(m, c.str("url")) }
-                    l = Lector(s, activity, b.with("dir" to (m["dir"] ?: j("rtl"))), null, open.at ?: b.str("cfi"), pages)
+                    l = Lector(s, activity, b.with("dir" to (m["dir"] ?: j("rtl"))), null, open.at ?: b.str("cfi"), pages, open.book != null)
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Lumbre", "Capítulo", e); bad = e }
                 asking = false; return@LaunchedEffect
             }
@@ -92,7 +93,7 @@ fun Reader(s: Estado, open: Estado.Open) {
     Box(Modifier.fillMaxSize().background(color(t.bg))) { l?.let { Page(it, activity) } ?: bad?.let { e -> Box(Modifier.fillMaxSize().safeDrawingPadding()) { CompositionLocalProvider(LocalContentColor provides color(t.fg)) { Empty("cloud", "No se pudo abrir el capítulo", remember(e) { s.manga.why(e) }) { Column(Modifier.width(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
         Main("Reintentar", Modifier.fillMaxWidth()) { bad = null; turn++ }; from?.let { (m, c) -> Line("Abrir la web", Modifier.fillMaxWidth()) { s.openWeb(m, c) { bad = null; turn++ } } }; TextButton({ s.leave() }, Modifier.fillMaxWidth()) { Text("Volver", color = color(t.fg)) }
     } } } } } ?: Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) { CircularProgressIndicator(color = color(t.fg)); if (asking) Text("Preguntando a la fuente…", color = color(t.fg)) } }
-    DisposableEffect(open) { onDispose { l?.let { x -> x.s.scope.launch(start = CoroutineStart.UNDISPATCHED) { x.persist() }; if (x.book.str("manga") != null && x.loc?.last == true) s.manga.aniSync(3000); x.close() } } }
+    DisposableEffect(open) { onDispose { l?.let { x -> x.tick(false); x.s.scope.launch(start = CoroutineStart.UNDISPATCHED) { x.persist() }; if (x.loose) open.manga?.let { m -> m.objs("chapters").firstOrNull { it.str("url") == x.book.str("chapter") }?.let { c -> s.app.scope.launch { s.manga.sheets(m, c).drop() } } }; if (x.book.str("manga") != null && x.loc?.last == true && !s.app.incognito) s.manga.aniSync(3000); x.close() } } }
     // con el final a la vista, se empieza a traer el capítulo siguiente
     l?.takeIf { it.book.str("manga") != null }?.let { x -> LaunchedEffect(x) { snapshotFlow { x.loc?.let { it.index >= it.total - 5 } == true }.first { it }; val m = s.io { s.manga.lista.live(x.book.str("manga")!!) }; if (m != null) s.manga.ahead(m, x.book.str("chapter")) } }
 }
@@ -115,7 +116,7 @@ private fun Page(l: Lector, activity: Activity) {
     val notes by s.db.notes.collectAsState()
     LaunchedEffect(notes) { l.setNotes(s.io { s.db.notesOf(l.book.id) }) }
     LaunchedEffect(Unit) { snapshotFlow { s.prefs.version.intValue; s.prefs.of("reading") to s.prefs.of("themes")["list"] }.drop(1).collectLatest { kotlinx.coroutines.delay(60); if (!l.loading) l.motor.restyle() } }
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { s.task { l.persist() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { l.tick(false); s.task { l.persist() } }; LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { l.tick() }
     Turning(activity, s)
     Immersive(activity, l.ui || l.panel != null || s.sheets.isNotEmpty(), t, s)
     DisposableEffect(l) {
@@ -186,7 +187,7 @@ private fun BoxScope.Bars(l: Lector) = CompositionLocalProvider(LocalContentColo
     val s = l.s; val x = l.loc; s.prefs.version.intValue
     Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(pal.bar).statusBarsPadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn("back", "Volver a la biblioteca") { s.leave() }
-        Column(Modifier.weight(1f)) { Text(l.book.str("title") ?: "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Small(l.book.str("author") ?: "", color = Color.White.copy(alpha = .75f), lines = 1) }
+        if (s.app.incognito) Ico("mask", Modifier.padding(end = 8.dp).semantics { contentDescription = "Modo incógnito" }); Column(Modifier.weight(1f)) { Text(l.book.str("title") ?: "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Small(l.book.str("author") ?: "", color = Color.White.copy(alpha = .75f), lines = 1) }
         if (x?.back == true) IconBtn("undo", "Volver a la posición anterior") { l.motor.back() }
         if (!l.comic) IconBtn("search", "Buscar en el libro") { l.ui = false; l.panel = "search" }
         IconBtn("mark", "Poner o quitar señalador", fill = l.markHere() != null) { l.toggleMark() }
@@ -241,7 +242,7 @@ private fun HitBar(l: Lector) = Pill {
 @Composable
 private fun SelectionBar(l: Lector, x: Sel) {
     var more by remember(x) { mutableStateOf(false) }; val s = l.s; val a = x.ann; val words = x.text.trim().split(Regex("\\s+")).size
-    fun save(vararg p: Pair<String, kotlinx.serialization.json.JsonElement>) { s.task { l.quote(x, *p); l.done() } }
+    fun save(vararg p: Pair<String, kotlinx.serialization.json.JsonElement>) { if (l.lost()) return l.done(); s.task { l.quote(x, *p); l.done() } }
     Layout({
         Surface(shape = MaterialTheme.shapes.medium, color = pal.card, contentColor = pal.fg, shadowElevation = 8.dp) { Column(Modifier.widthIn(max = 400.dp).padding(6.dp)) {
             Row(Modifier.padding(6.dp), Arrangement.spacedBy(8.dp)) { for ((id, c) in COLORS) Box(Modifier.size(32.dp).clip(CircleShape).background(if (a?.str("color") == id) pal.fg else Color.Transparent).padding(3.dp).clip(CircleShape).background(color(c)).clickable { save("color" to j(id)) }.semantics { contentDescription = COLOR_NAMES[id] ?: id }) }
@@ -249,7 +250,7 @@ private fun SelectionBar(l: Lector, x: Sel) {
             FlowRow {
                 @Composable fun tool(icon: String, name: String, f: () -> Unit) = Column(Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = f).padding(9.dp, 6.dp), horizontalAlignment = Alignment.CenterHorizontally) { Ico(icon, Modifier.size(22.dp)); Text(name, fontSize = 11.5.sp) }
                 tool("copy", "Copiar") { s.copy(x.text); l.done() }
-                tool("note", "Nota") { s.task { val q = l.quote(x); l.done(); s.editNote(q) } }
+                tool("note", "Nota") { if (l.lost()) l.done() else s.task { val q = l.quote(x); l.done(); s.editNote(q) } }
                 tool("underline", "Subrayar") { save("style" to j(if (a?.str("style") == "underline") "" else "underline")) }
                 if (words <= 4) tool("dict", "Diccionario") { l.done(); s.lookup(x.text, l.book.id, l.motor.lang) } else tool("sound", "Escuchar") { l.done(); l.voice.repeat(x.text) }
                 if (a != null) tool("trash", "Eliminar") { s.task { s.io { s.db.tombstone("annotations", a.id) }; l.done(); s.toast("Cita eliminada") } } else if (!more) tool("more", "Más") { more = true }

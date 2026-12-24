@@ -122,10 +122,13 @@ def section(name):
         if see('Menú', 2, True): break
         back()
     tap('Menú', exact=True)
-    if not see(name, 3, True):
-        sh('input swipe 300 1700 300 500 300')
-        time.sleep(1)
-    tap(name, exact=True)
+    for way in (0, 1, 1, -1, -1):  # el menú no cabe entero
+        if way:
+            sh(f'input swipe 300 {1700 if way > 0 else 700} 300 {500 if way > 0 else 1900} 300'); time.sleep(1)
+        if see(name, 2, True): break
+    at = [(x, y) for t, x, y in screen() if t == name and y > 160]  # arriba está el título de la sección abierta
+    if not at: raise RuntimeError(f'no está la sección «{name}»: {[t for t, *_ in screen()][:40]}')
+    sh(f'input tap {at[0][0]} {at[0][1]}'); time.sleep(1.2)
 
 
 def data():
@@ -660,7 +663,7 @@ def fresh(seed):
     ok(see('descargado en Kotatsu', 10), 'y usa sus capítulos', [t for t, *_ in screen()]); shot('34-unido-a-mano')
     tap('Del dispositivo'); shot('35-del-dispositivo')
     ok(see('Separar', 5), 'se pueden separar'); back(); back()
-    tap('En este dispositivo'); tap('Ocultar series'); tap('La torre'); time.sleep(1); shot('36-ocultar'); tap('Ocultar (1)'); ok(see('Proteger las ocultas', 5), 'ofrece poner un PIN'); tap('Ahora no', exact=True); time.sleep(1)
+    tap('En este dispositivo'); tap('Ocultar series'); tap('La torre'); time.sleep(1); shot('36-ocultar'); tap('Ocultar (1)'); ok(see('Proteger lo oculto', 5), 'ofrece poner un PIN'); tap('Ahora no', exact=True); time.sleep(1)
     ok(see('En este dispositivo', 5) and not see('La torre', 3), 'oculta una serie del dispositivo', [t for t, *_ in screen()]); shot('37-oculta')
     tab('Mi lista'); at = see('Todos (', 10); ok(at and not see('La torre', 2), 'tampoco sale en la lista')
     for _ in range(3):
@@ -1153,7 +1156,7 @@ def choose(seed):
     tap('Cerrar', exact=True)
     if not see('seleccionado', 2): hold('Otra historia'); tap('Otros casos')
     # ocultar, deshacer, y encontrar lo oculto
-    pick_chip('Ocultar'); ok(see('Proteger las ocultas', 5), 'al ocultar por primera vez ofrece un PIN', seen()); shot('135b-pin'); tap('Ahora no', exact=True); ok(see('Deshacer', 5), 'al ocultar se puede deshacer'); tap('Deshacer', exact=True); time.sleep(2)  # el aviso dura diez segundos: nada en medio
+    pick_chip('Ocultar'); ok(see('Proteger lo oculto', 5), 'al ocultar por primera vez ofrece un PIN', seen()); shot('135b-pin'); tap('Ahora no', exact=True); ok(see('Deshacer', 5), 'al ocultar se puede deshacer'); tap('Deshacer', exact=True); time.sleep(2)  # el aviso dura diez segundos: nada en medio
     ok(see('Otra historia', 5) and mangas()['Otra historia']['cats'] == ['Pendientes'], 'deshacer los devuelve como estaban', {k: m.get('cats') for k, m in mangas().items()})
     hold('Otra historia'); pick_chip('Ocultar'); time.sleep(1); shot('136-ocultos'); time.sleep(9); ok(not see('Otra historia', 1), 'y deja de verse', seen()); tap('Buscar', exact=True); sh("input text 'historia'"); time.sleep(2); shot('137-buscar')
     ok(see('Mirar también en las ocultas', 5), 'el buscador dice dónde puede estar', seen()); tap('Mirar también en las ocultas'); ok(see('Otra historia', 5), 'y lo encuentra', seen()); shot('138-encontrado')
@@ -1179,7 +1182,7 @@ def choose(seed):
     chip('Cerrar ocultas')
     was = pid()
     for how in ('Última lectura', 'Con capítulos nuevos primero', 'Añadidos hace menos', 'Título'):
-        tap('Ordenar la lista', exact=True); tap(how, exact=True)
+        tap('Ver, filtrar y ordenar', exact=True); tap('Ordenar', exact=True); tap(how, exact=True); tap('Cerrar', exact=True)
     ok(pid() == was and see('La espada de papel', 5, True), 'la lista se ordena de las cuatro formas', seen())
     # actualizaciones: lo que va saliendo, por días
     urllib.request.urlopen('http://127.0.0.1:8099/nuevo').read(); tab('Actualizaciones'); tap('Buscar capítulos nuevos', exact=True)
@@ -1213,6 +1216,133 @@ def choose_books(seed):
     tap('Deshacer', exact=True); time.sleep(2); ok(not any(by()[n].get('trash') for n in names) and see('Mi serie', 3), 'la papelera se deshace')
     hold('Mi serie'); pick_chip('Papelera'); time.sleep(1); ok(all(by()[n].get('trash') for n in names), 'a la papelera juntos'); section('Papelera'); hold(names[0]); tap(names[1], exact=True); pick_chip('Restaurar'); time.sleep(2); ok(not any(by()[n].get('trash') for n in names), 'y restaurados juntos'); section('Series'); time.sleep(1)
     hold('Mi serie'); sh('input keyevent 4'); time.sleep(1); ok(not see('seleccionado', 1) and see('Mi serie', 2), 'atrás quita la selección sin salir', seen())
+
+
+def near(row, name):
+    """El botón `name` que está a la altura del texto `row`."""
+    all = screen(); y = next(y for t, _, y in all if t == row)
+    at = min(((x, v) for t, x, v in all if t == name), key=lambda p: abs(p[1] - y)); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1)
+
+
+def looks(seed):
+    """Cómo se ve la lista, filtros, incógnito, historial, estadísticas y almacenamiento."""
+    seen = lambda: [t for t, *_ in screen()][:40]
+    title = 'La espada de papel'; sheet = lambda name: (tap('Ver, filtrar y ordenar', exact=True), tap(name, exact=True))
+    adb('reverse', 'tcp:8099', 'tcp:8099')
+    m = lambda: next(m for m in rec('mangas') if m['title'] == title); left = lambda: len([c for c in m()['chapters'] if c['url'] not in m()['read']])
+    tab('Mi lista'); ok(see(f'{left()} por leer', 20), 'la portada dice cuántos quedan por leer', (left(), seen())); shot('150-amplia')
+    # incógnito: se lee y no queda nada
+    before = (rec('books'), m()['read'], rec('mangas')); section('Modo incógnito'); ok(see('Modo incógnito: no se guarda', 5), 'el modo incógnito se ve siempre', seen())
+    tab('Fuentes'); tap('Fuente de prueba'); tap('Casos raros'); see('Dobles', 30, True); k = chapter('Lento'); ok(opened(k), 'en incógnito se lee uno que no se sigue', seen()); time.sleep(3)
+    for _ in range(2): sh('input tap 80 1200'); time.sleep(1.5)
+    shot('151-incognito'); back(); time.sleep(3); after = (rec('books'), m()['read'], rec('mangas'))
+    strip = lambda t: [{k: v for k, v in r.items() if k not in ('u', 'cu')} for r in sorted(t, key=lambda r: r['id'])]
+    ok(strip(after[0]) == strip(before[0]) and after[1] == before[1] and len(after[2]) == len(before[2]), 'y no deja rastro en la biblioteca ni en la lista', [b.get('title') for b in after[0] if b not in before[0]])
+    db = data(); ok(not db.execute('SELECT * FROM diario').fetchall(), 'ni tiempo de lectura'); db.close()
+    tap('Salir', exact=True); ok(not see('Modo incógnito: no se guarda', 2), 'y se sale con un toque', seen())
+    # leyendo de verdad queda en el historial y en el tiempo
+    tab('Mi lista'); tap(title); see('Capítulo 3', 40); k = logged(); tap('Continuar'); opened(k); time.sleep(4); sh('input tap 80 1200'); time.sleep(3); back(); time.sleep(2)
+    section('Historial'); ok(see('Hoy', 10, True) and see(title, 5, True), 'lo leído sale en el historial, por días', seen()); shot('152-historial')
+    db = data(); ms = sum(x for (x,) in db.execute('SELECT ms FROM diario')); db.close(); ok(4000 < ms < 120000, f'y se mide el tiempo ({ms} ms)')
+    n = len([b for b in rec('books') if b.get('opened')]); tap('Quitar del historial', exact=True); time.sleep(1); ok(not see(title, 2, True) and len([b for b in rec('books') if b.get('opened')]) == n, 'se quita de ahí sin olvidar por dónde se iba', seen())
+    section('Estadísticas'); ok(see('Tiempo de lectura', 15) and see('Capítulos leídos', 5), 'las estadísticas cuentan', seen()); shot('153-estadisticas')
+    # vistas
+    tab('Mi lista'); was = pid()
+    for name in ('Compacta', 'Solo portadas', 'Lista', 'Completa', 'Amplia'):
+        sheet('Ver'); tap(name, exact=True)
+        if name == 'Compacta': shot('154-hoja'); near('Botón para seguir leyendo', 'Botón para seguir leyendo'); near('Capítulos descargados', 'Capítulos descargados')
+        tap('Cerrar', exact=True); time.sleep(1); shot(f'155-{name}'); ok(see(title, 5), f'vista {name}', seen())
+    ok(pid() == was, 'sin cerrarse')
+    k = logged(); tap(f'Seguir leyendo {title}', exact=True); ok(opened(k), 'el botón de la portada abre por donde se iba', seen()); back(); time.sleep(1)
+    sheet('Ver'); at = see('Títulos por fila', 3, True)
+    if not at: sh('input swipe 540 1900 540 1400 200'); time.sleep(1)
+    at = [(x, y) for t, x, y in screen() if t == 'Títulos por fila'][-1]; sh(f'input tap 260 {at[1]}'); time.sleep(1); shot('156-por-fila'); ok(not see('Automático', 1, True), 'se elige cuántos por fila', seen()); tap('Cerrar', exact=True); shot('157-por-fila')
+    # filtros: siempre a la vista y se quitan con un toque
+    sheet('Filtrar'); near('Empezados', 'No'); shot('158-filtros'); tap('Cerrar', exact=True); ok(see('Filtrado: 0 de 1', 5) and not see(title, 1), 'un filtro esconde y lo dice', seen()); shot('159-filtrado')
+    tap('Quitar los filtros', exact=True); ok(see(title, 5), 'y se quita', seen()); sheet('Filtrar'); near('Empezados', 'Sí'); near('Por leer', 'Sí'); tap('Cerrar', exact=True); ok(see('Filtrado: 1 de 1', 5) and see(title, 3), 'dos filtros a la vez', seen()); tap('Quitar los filtros', exact=True)
+    for how in ('Capítulos restantes', 'Capítulo más reciente', 'Título'):
+        sheet('Ordenar'); tap(how, exact=True); tap('Cerrar', exact=True)
+    tap('Sorpréndeme', exact=True); ok(see('ninguno sin empezar', 3), '«Sorpréndeme» no propone lo empezado', seen())
+    # almacenamiento: borrar lo leído
+    tap(title); hold('Capítulo 1'); tap('Descargar', exact=True); files = lambda: sh(f'ls {DATA}/files/libros', check=False).split()
+    b = until(lambda: next((b for b in rec('books', lambda b: b.get('chapter') == '/manga/0/1') if b['id'] in files()), None), 40); ok(b, 'descarga un capítulo'); hold('Capítulo 1')
+    if see('Marcar como leído', 2, True): tap('Marcar como leído', exact=True)
+    else: back()
+    section('Almacenamiento'); ok(see(title, 15, True) and see('Borrar lo ya leído', 3), 'dice cuánto ocupa cada manga', seen()); shot('160-almacenamiento'); tap('Borrar lo ya leído'); tap('Borrar', exact=True); time.sleep(3)
+    ok(b and b['id'] not in files() and '/manga/0/1' in m()['read'], 'y borra lo leído sin olvidar que se leyó', (files(), m()['read'])); shot('161-borrado')
+
+
+def veiled(seed):
+    """Lo oculto no asoma en ninguna sección: un manga, un libro y un documento."""
+    import zipfile
+    seen = lambda: [t for t, *_ in screen()][:40]
+    adb('reverse', 'tcp:8099', 'tcp:8099'); d = OUT.parent / 'ocultos'; d.mkdir(exist_ok=True)
+    with zipfile.ZipFile(SAMPLES / 'quijote.epub') as a, zipfile.ZipFile(d / 'zafiro.epub', 'w') as z:
+        for e in a.infolist():
+            b = a.read(e)
+            if e.filename.endswith('.opf'):
+                t = re.sub(r'(<dc:title[^>]*>)[^<]*', lambda m: m[1] + 'Zafiro azul', b.decode()); b = re.sub(r'(<dc:creator[^>]*>)[^<]*', lambda m: m[1] + 'Zafira Azul', t).encode()
+            z.writestr(e, b)
+    (d / 'Topacio.txt').write_text('Total: 30 euros\n' * 20, encoding='utf-8')
+    for f in sorted(d.iterdir()): give(f)
+    time.sleep(3)
+    for f in sorted(d.iterdir()):
+        k = logged(); open_file(f.name); opened(k); time.sleep(1); back(); time.sleep(1)
+    b = rec('books', lambda b: b['title'] == 'Zafiro azul')[0]
+    tab('Mi lista'); tap('La espada de papel'); see('Capítulo 3', 40); k = logged(); tap('Continuar'); opened(k); time.sleep(2); sh('input tap 80 1200'); time.sleep(2); back(); time.sleep(1)
+    words = ('zafir', 'topacio', 'espada')
+    def walk():
+        out = {}
+        for name in ('Leyendo ahora', 'Libros', 'Historial', 'Favoritos', 'Autores', 'Series', 'Formatos', 'Carpetas', 'Descargas', 'Almacenamiento', 'Estadísticas', 'Citas y notas', 'Mi diccionario', 'Manga'):
+            section(name); time.sleep(1.5); l = [t for t, *_ in screen()]
+            if name == 'Descargas': tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5); l += [t for t, *_ in screen()]; sh('input keyevent 4 4')
+            if hit := {t for t in l if any(w in t.lower() for w in words)}: out[name] = sorted(hit)[:4]
+        section('Libros'); tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5)
+        if hit := [t for t, *_ in screen() if 'zafir' in t.lower()]: out['buscador'] = hit
+        for _ in range(3):
+            if see('Menú', 1, True): break
+            back()
+        return out
+    was = walk(); print('     antes:', was); ok({'Leyendo ahora', 'Libros', 'Historial', 'Autores', 'Descargas', 'buscador', 'Manga'} <= set(was), 'antes de ocultar se ven', was)
+    # el libro, marcándolo; el documento, desde su menú; el manga, en su lista
+    section('Leyendo ahora'); hold('Zafiro azul'); pick_chip('Ocultar'); ok(see('Proteger lo oculto', 5), 'también ofrece el PIN', seen()); tap('Ahora no', exact=True); ok(see('Deshacer', 5) and not see('Zafiro azul', 1, True), 'el libro deja de verse', seen()); shot('170-oculto')
+    tap('Deshacer', exact=True); ok(see('Zafiro azul', 5, True), 'y se puede deshacer', seen()); hold('Zafiro azul'); pick_chip('Ocultar'); time.sleep(11)
+    section('Documentos'); hold('Topacio'); pick_chip('Más'); tap('Ocultar', exact=True); time.sleep(2)
+    tab('Mi lista'); hold('La espada de papel'); pick_chip('Ocultar'); time.sleep(2)
+    now = walk(); ok(not now, 'nada de lo oculto asoma en ninguna sección ni en el buscador', now); shot('171-sin-rastro')
+    # y se encuentra donde toca, con PIN
+    section('Ocultos'); ok(see('Abrir', 5, True) and not see('Zafiro', 1), 'la sección Ocultos está cerrada', seen()); shot('172-ocultos'); tap('Abrir', exact=True); ok(see('Zafiro azul', 5, True) and see('Topacio', 2, True), 'al abrirla están los dos', seen()); shot('173-abiertos')
+    tap('Poner PIN', exact=True); sh("input text '1234'"); time.sleep(1); tap('Seguir', exact=True); sh("input text '1234'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
+    tap('Cerrar los ocultos', exact=True); time.sleep(1); ok(not see('Zafiro', 1), 'se cierra', seen()); tap('Abrir', exact=True); ok(see('PIN', 5, True) and not see('Zafiro', 1), 'y pide el PIN', seen()); sh("input text '1234'"); time.sleep(1); shot('174-pin'); at = [(x, y) for t, x, y in screen() if t == 'Abrir'][-1]; sh(f'input tap {at[0]} {at[1]}'); ok(see('Zafiro azul', 8, True), 'el bueno abre', seen())
+    hold('Zafiro azul'); pick_chip('Dejar de ocultar'); time.sleep(2); ok(not rec('books', lambda x: x['id'] == b['id'])[0].get('priv'), 'y se devuelve a la biblioteca'); tap('Cerrar los ocultos', exact=True); section('Libros'); tap('Buscar', exact=True); sh("input text 'afiro'"); ok(see('Zafiro azul', 5, True), 'donde vuelve a verse', seen())
+
+
+def tasks(seed):
+    """Lo que tarda sigue con la app fuera de la vista, con su notificación, y se puede parar."""
+    seen = lambda: [t for t, *_ in screen()][:40]
+    adb('reverse', 'tcp:8099', 'tcp:8099'); files = lambda: set(sh(f'ls {DATA}/files/libros', check=False).split()); go = lambda: sh(f'am start -W -n {PKG}/.MainActivity')
+    note = lambda: sh(f"dumpsys notification --noredact | grep -A60 'pkg={PKG}' | grep -E 'android.(title|text)='", check=False)
+    tab('Fuentes'); tap('Fuente de prueba'); tap('Casos raros'); see('Dobles', 30, True); tap('Seguir', exact=True); time.sleep(2)
+    CONTROL('tortuga', True); was = files()
+    for _ in range(4):
+        if see('Lento', 2, True): break
+        sh('input swipe 540 1700 540 1000 250'); time.sleep(.8)
+    hold('Lento'); tap('Descargar', exact=True); ok(see('Descargando', 10), 'dice por dónde va', seen()); section('Libros'); ok(see('Descargando', 5), 'también en otra sección', seen()); shot('180-franja')
+    tap('Descargando'); ok(see('Pausar', 5, True) and see('Lento', 5, True), 'la cola se ve al tocarla', seen()); shot('181-cola'); tap('Pausar', exact=True); ok(see('En pausa', 5) and files() == was, 'se pone en pausa', seen()); shot('182-pausa'); tap('Seguir', exact=True); ok(see('Pausar', 5, True), 'y sigue', seen()); time.sleep(3)
+    sh('input keyevent 3'); time.sleep(4); n = note(); ok('Descargando' in n, 'con la app fuera de la vista, una notificación lo cuenta', n); ok('espada' not in n and 'Casos raros' not in n, 'sin decir de qué manga', n)
+    fg = sh(f'dumpsys activity services {PKG} | grep -E "isForeground=true|SystemForegroundService"', check=False); ok('isForeground=true' in fg, 'en primer plano, para que Android no la cierre', fg[:300])
+    sh('cmd statusbar expand-notifications'); time.sleep(2); shot('183-notificacion'); sh('cmd statusbar collapse'); time.sleep(1)
+    sh(f'am broadcast -n {PKG}/lumbre.app.Parar', check=False); time.sleep(4); n = note(); ok('Descargando' not in n and files() == was, '«Parar» la para y quita la notificación', n)
+    CONTROL('tortuga', False); go(); time.sleep(2); ok(see('sin descargar', 8), 'al volver, la cola sigue ahí', seen()); shot('184-vuelve'); at = [(x, y) for t, x, y in screen() if t == 'Seguir'][0]; sh(f'input tap {at[0]} {at[1]}'); time.sleep(1.8); sh('input keyevent 3')
+    ok(until(lambda: len(files()) == len(was) + 1, 60), 'y termina en segundo plano', files() - was); ok(until(lambda: 'Descargados' in note(), 15), 'avisa al acabar', note())
+    # cerrada a la fuerza a media descarga: al abrirla continúa
+    CONTROL('tortuga', True); sh(f"rm -f {DATA}/files/libros/{next(iter(files() - was))}"); sh(f'am force-stop {PKG}'); go(); time.sleep(3); tab('Mi lista'); tap('Casos raros'); time.sleep(3); sh(f'rm -rf {DATA}/cache/capitulos'); had = files()
+    for _ in range(4):
+        if see('Lento', 2, True): break
+        sh('input swipe 540 1700 540 1000 250'); time.sleep(.8)
+    hold('Lento'); tap('Descargar', exact=True); see('Descargando', 10); time.sleep(2); sh(f'am force-stop {PKG}'); CONTROL('tortuga', False); go(); ok(until(lambda: len(files()) == len(had) + 1, 90), 'cortada a la fuerza, la descarga se retoma sola al abrir', (files() - had, seen())); shot('185-retomada')
+    # buscar capítulos y salir
+    time.sleep(2); urllib.request.urlopen('http://127.0.0.1:8099/nuevo').read(); tab('Mi lista'); tap('Buscar capítulos nuevos', exact=True); sh('input keyevent 3'); ok(until(lambda: any(len(m['chapters']) == 4 for m in rec('mangas', lambda m: 'espada' in m['title'])), 40), 'buscar capítulos también acaba fuera de la app'); go()
 
 
 def hold(name):
@@ -1313,6 +1443,12 @@ def main():
             step(extensions, seed)
         elif PART == 'seleccion':
             step(choose, seed)
+        elif PART == 'lista':
+            step(looks, seed)
+        elif PART == 'oculto':
+            step(veiled, seed)
+        elif PART == 'tareas':
+            step(tasks, seed)
         elif PART == 'series':
             step(choose_books, seed)
         elif PART == 'fichas':

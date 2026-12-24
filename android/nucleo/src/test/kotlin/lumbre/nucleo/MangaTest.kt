@@ -51,6 +51,12 @@ class MangaTest {
         val a = forecast(steady, now); val b = forecast(summary(steady), now); assertEquals(7, b.every); assertEquals(a.next, b.next); assertTrue(summary(steady).toString().length < 2500)
     }
 
+    @Test fun `cuantos quedan por leer`() {
+        val s = MemoryStore(); s.put("mangas", JsonObject(mapOf("id" to j("m"), "read" to j(listOf("/1", "/ya-no-esta")), "chapters" to JsonArray((1..4).map { JsonObject(mapOf("url" to j("/$it"))) }))))
+        val left = { summary(s.get("mangas", "m")!!).long("left") }; assertEquals(3, left()); readIn(s, "m", listOf("/2", "/1")); assertEquals(2, left()); readIn(s, "m", listOf("/2"), false); assertEquals(3, left()); readIn(s, "nada", listOf("/2"))
+        assertEquals(listOf("/1", "/ya-no-esta"), s.get("mangas", "m")!!.strs("read"))
+    }
+
     // ---- Copia de Mihon, escrita a mano con los números de campo de data/backup/models ----
     private class P { val o = ByteArrayOutputStream()
         fun raw(x: Long): P { var v = x; while (v and -128L != 0L) { o.write((v and 127 or 128).toInt()); v = v ushr 7 }; o.write(v.toInt()); return this }
@@ -61,12 +67,12 @@ class MangaTest {
         fun sub(n: Int, p: P) = bytes(n, p.o.toByteArray()) }
     @Test fun `copia de Mihon`() {
         val ch = { u: String, f: Float, read: Long, order: Long -> P().text(1, u).text(2, "Cap $f").int(4, read).float(9, f).int(10, order).text(3, "Grupo") }
-        val p = P().sub(1, P().int(1, -5).text(2, "/m").text(3, "Título ñ").text(7, "Acción").int(8, 2).int(17, 3).int(103, 4).sub(16, ch("/1", 10.1f, 1, 1)).sub(16, ch("/2", 11f, 0, 0)).sub(18, P().int(1, 2).int(100, 77).text(5, "Title")))
+        val p = P().sub(1, P().int(1, -5).text(2, "/m").text(3, "Título ñ").text(7, "Acción").int(8, 2).int(17, 3).int(103, 4).sub(16, ch("/1", 10.1f, 1, 1)).sub(16, ch("/2", 11f, 0, 0)).sub(18, P().int(1, 2).int(100, 77).text(5, "Title")).sub(104, P().text(1, "/1").int(2, 5).int(3, 60000)).sub(104, P().text(1, "/2").int(3, 30000)))
             .sub(1, P().int(1, 9).text(2, "/h").text(3, "Historial").int(100, 0)).sub(2, P().text(1, "Leyendo").int(2, 3)).sub(101, P().text(1, "Fuente").int(2, -5)).sub(106, P().text(1, "https://ejemplo.test/repo").text(2, "Repo"))
         val z = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(p.o.toByteArray()) } }.toByteArray()
         val d = readMihon(ByteArrayInputStream(z)); val m = d.mangas.single()
         assertEquals("-5:/m", m.id); assertEquals("Título ñ", m.str("title")); assertEquals("Terminado", m.str("status")); assertEquals("strip", m.str("dir")); assertEquals(listOf("Leyendo"), m.strs("cats")); assertEquals(77, m["track"]!!.jsonObject.long("id"))
-        assertEquals(listOf("/2", "/1"), m.objs("chapters").map { it.str("url") }); assertEquals(10.1, m.objs("chapters")[1].num("number")); assertEquals(listOf("/1"), m.strs("read")); assertEquals(listOf("https://ejemplo.test/repo/index.min.json" to "Repo"), d.repos); assertEquals(mapOf("-5" to "Fuente"), d.sources)
+        assertEquals(listOf("/2", "/1"), m.objs("chapters").map { it.str("url") }); assertEquals(10.1, m.objs("chapters")[1].num("number")); assertEquals(listOf("/1"), m.strs("read")); assertEquals(listOf("https://ejemplo.test/repo/index.min.json" to "Repo"), d.repos); assertEquals(mapOf("-5" to "Fuente"), d.sources); assertEquals(mapOf("-5:/m" to 90000L), d.times)
         val s = MemoryStore(); s.put("mangas", m.with("read" to j(listOf("/2")), "title" to j("Mío"))); val r = importMihon(s, d); assertEquals(listOf(0, 1, 1), listOf(r.added, r.merged, r.read)); assertEquals("Mío", s.get("mangas", m.id)!!.str("title")); assertEquals(setOf("/1", "/2"), s.get("mangas", m.id)!!.strs("read").toSet())
         assertFailsWith<Exception> { readMihon(ByteArrayInputStream("no es una copia".encodeToByteArray())) }
     }

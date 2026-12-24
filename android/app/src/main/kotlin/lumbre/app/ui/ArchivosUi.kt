@@ -99,10 +99,12 @@ fun FilesView(s: Estado, downloads: Boolean) {
     val v by s.db.version.collectAsState(); val q = fold(s.query ?: "")
     s.prefs.version.intValue; val sortKey = if (downloads) "sortDown" else "sortFiles"; val sort = s.prefs.localStr(sortKey) ?: if (downloads) "time" else "name"
     class Entry(val f: File, val dir: Boolean, val size: Long, val time: Long, val book: String?)
-    val res by produceState<Result<List<Entry>>?>(null, dir, turn, v) {
+    val res by produceState<Result<List<Entry>>?>(null, dir, turn, v, s.app.hiddenOpen) {
         value = withContext(Dispatchers.IO) { runCatching {
-            val seen = s.db.seen(); val books = s.db.items().mapTo(HashSet()) { it.id }
-            fs.list(dir).map { f -> val n = f.length(); val t = f.lastModified(); Entry(f, f.isDirectory, n, t, seen[f.path]?.takeIf { it.size == n && it.time == t && it.id in books }?.id) }
+            val seen = s.db.seen(); val all = s.db.items(); val books = all.mapTo(HashSet()) { it.id }
+            // con lo oculto cerrado tampoco salen sus archivos: ni los que se leen de aquí, ni el original de los copiados, ni las carpetas de otras apps
+            val off = if (s.app.hiddenOpen) emptySet() else s.manga.hiddenOf(all); val links = if (off.isEmpty()) emptyMap() else s.db.links(); val copies = all.filter { it.id in off }.mapTo(HashSet()) { it.name to it.size }; val paths = if (s.app.hiddenOpen) emptySet() else s.manga.hiddenPaths()
+            fs.list(dir).filter { f -> off.isEmpty() && paths.isEmpty() || !(f.path in paths || links[f.path] in off || seen[f.path]?.id in off || f.isFile && (f.name to f.length()) in copies) }.map { f -> val n = f.length(); val t = f.lastModified(); Entry(f, f.isDirectory, n, t, seen[f.path]?.takeIf { it.size == n && it.time == t && it.id in books }?.id) }
         } }
     }
     val r = res ?: return

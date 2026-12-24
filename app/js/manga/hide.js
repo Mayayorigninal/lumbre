@@ -19,7 +19,7 @@ export const isHidden = m => !!m.cats?.some(isHiddenCat)
 export const shown = m => opened || !isHidden(m)
 /** Quita los capítulos de mangas ocultos. `priv` marca los que se quedaron sin manga al dejar de seguirlo o cambiar de fuente. */
 export const shownBooks = async books => {
-    if (opened || !anyHidden()) return books
+    if (opened || !anyHidden() && !books.some(b => b.priv)) return books // `priv` también lo llevan los libros ocultados en Android
     const mangas = new Map((await db.live('mangas')).map(m => [m.id, m]))
     return books.filter(b => { const m = mangas.get(b.manga); return m ? !isHidden(m) : !b.priv })
 }

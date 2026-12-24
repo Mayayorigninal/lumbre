@@ -111,6 +111,13 @@ class Dispositivo(private val app: Lumbre, private val web: Fuentes) : Fuentes {
             for (p in l) app.manga.lista.live(mangaId(HERE, p.serie.url))?.let { old -> app.manga.lista.migrate(old, m, JsonObject(mapOf("title" to m["title"]!!, "chapters" to m["chapters"]!!))) }
         }
         if (n > 0) { android.util.Log.i("Lumbre", "$n capítulos del dispositivo pasan a su manga de la lista"); db.changed("books") }
+        app.manga.guard()
+    }
+    private val counted = java.util.concurrent.ConcurrentHashMap<String, kotlin.Pair<Any, Set<String>>>()
+    /** Direcciones de los capítulos de un manga de la lista que ya están en el dispositivo por otra app. `m`: su resumen. */
+    fun owned(m: Rec): Set<String> {
+        val l = pairs().filter { it.sure && it.manga.id == m.id }; if (l.isEmpty()) return emptySet(); val v: Any = listOf(m.long("count"), found?.let(System::identityHashCode), l.map { it.serie.url })
+        counted[m.id]?.takeIf { it.first == v }?.let { return it.second }; return files(app.manga.lista.live(m.id) ?: return emptySet()).keys.toSet().also { counted[m.id] = v to it }
     }
 }
 /** Lo que lleva un capítulo de una fuente en la biblioteca. */

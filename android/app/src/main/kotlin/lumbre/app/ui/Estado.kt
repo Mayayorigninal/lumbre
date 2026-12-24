@@ -23,6 +23,9 @@ class Estado(val app: Lumbre, val scope: CoroutineScope) {
     var items by mutableStateOf<List<Item>?>(null); private set
     var here by mutableStateOf<Set<String>>(emptySet()); private set
     var remote by mutableStateOf<Map<String, Long?>>(emptyMap()); private set
+    /** Lo oculto, se esté enseñando o no: sus ids, y cuántos son libros o documentos sueltos. */
+    var veiled by mutableStateOf<Set<String>>(emptySet()); private set
+    var secret by mutableIntStateOf(0); private set
     val sheets = mutableStateListOf<Sheet>()
     /** Lo marcado para hacer algo con todo a la vez (Elegir.kt). */
     val picked = Eleccion()
@@ -38,7 +41,8 @@ class Estado(val app: Lumbre, val scope: CoroutineScope) {
     val motores by lazy { Motores(this) }
     val trail = mutableStateListOf<Pantalla>(); var tab by mutableStateOf("list")
     var kids by mutableStateOf<String?>(null)
-    class Open(val id: String, val at: String?)
+    /** `manga` y `book`: lo que se lee sin dejar rastro y por eso no está en la base. */
+    class Open(val id: String, val at: String?, val manga: Rec? = null, val book: Rec? = null)
     /** Teclas físicas mientras se lee; devuelve si se encarga. */
     var onKey: ((Int) -> Boolean)? = null
     /** Tras la última página de un capítulo: devuelve si se ocupa (abre el siguiente). */
@@ -72,32 +76,28 @@ class Estado(val app: Lumbre, val scope: CoroutineScope) {
 
     fun start() {
         moveIn()
+        app.scope.launch { if (app.traslado.pending) return@launch; db.renew(); app.manga.tidyRead(); delay(3000); app.tareas.resume() }
         app.scope.launch { delay(6000); if (!app.traslado.pending) app.lib.review { app.reading || !app.visible } }
         app.manga.tell = { t -> scope.launch { toast(t) } }
         scope.launch {
             db.version.collectLatest {
                 if (items != null) delay(80) // agrupa los cambios seguidos
-                val (l, h, r) = withContext(Dispatchers.IO) { Triple(shown(db.items()), db.fileIds(), remoteBooks(db)).also { if (items == null) lumbre.app.mark("libros leídos") } }
+                val (all, h, r) = withContext(Dispatchers.IO) { val l = db.items(); Triple(l to app.manga.hiddenOf(l), db.fileIds(), remoteBooks(db)).also { if (items == null) lumbre.app.mark("libros leídos") } }
+                // con lo oculto cerrado, ninguna pantalla llega a recibirlo
+                veiled = all.second; secret = all.first.count { it.priv && !it.trash && it.id in all.second }; val l = if (app.hiddenOpen || all.second.isEmpty()) all.first else all.first.filter { it.id !in all.second }
                 if (items == null && l.any(NOW)) section = "now"
                 if (items == null) lumbre.app.mark("biblioteca")
                 items = l; here = h; remote = r
             }
         }
     }
-    /** Quita los capítulos de mangas ocultos, como shownBooks en manga/hide.js. */
-    private fun shown(l: List<Item>): List<Item> {
-        val hidden = prefs.of("manga").strs("hidden"); if (app.hiddenOpen || hidden.isEmpty()) return l
-        val off = db.hiddenMangas(hidden.toSet())
-        return l.filter { b -> val m = b.manga?.let(off::get); if (m != null) !m else !b.priv }
-    }
-
     fun task(f: suspend CoroutineScope.() -> Unit) = scope.launch { try { f() } catch (e: CancellationException) { throw e } catch (e: Throwable) { Log.e("Lumbre", "Error", e); busy = null; toast(plain(e)) } }
     fun toast(text: String, long: Boolean = false) { scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(text, duration = if (long || text.length > 70) SnackbarDuration.Long else SnackbarDuration.Short) } }
     fun sheet(title: String, dialog: Boolean = false, onClose: () -> Unit = {}, actions: (@Composable RowScope.(close: () -> Unit) -> Unit)? = null, lazy: Boolean = false, body: @Composable (close: () -> Unit) -> Unit): Sheet = Sheet(title, dialog, onClose, actions, lazy, body).also { sheets += it }
     fun close(x: Sheet) { if (sheets.remove(x)) x.onClose() }
 
     fun go(id: String) { trail.clear(); section = id; group = null; query = null }
-    fun open(id: String, at: String? = null) { app.reading = true; reading = Open(id, at) }
+    fun open(id: String, at: String? = null, manga: Rec? = null, book: Rec? = null) { app.reading = true; reading = Open(id, at, manga, book) }
     fun leave() { reading = null; app.reading = false }
     /** Abre una dirección en el navegador del teléfono. Nunca otro tipo de enlace: puede venir de un libro. */
     fun external(url: String) { if (Regex("^(https?|mailto):", RegexOption.IGNORE_CASE).containsMatchIn(url)) runCatching { app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { toast("No hay ninguna app para abrir el enlace") } }

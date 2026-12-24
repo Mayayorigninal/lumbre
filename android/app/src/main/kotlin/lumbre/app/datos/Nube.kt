@@ -46,6 +46,7 @@ class Nube(private val app: Lumbre) {
             if ("prefs" in r.changed) app.prefs.forget()
             last = System.currentTimeMillis(); db.setLocal("last", j(last)); denied = false; expired = false; db.changed("sync")
             if (r.errors.isNotEmpty()) error = if (r.errors.size == 1) r.errors[0] else "${r.errors.size} elementos no se pudieron copiar. ${r.errors[0]}"
+            if ("mangas" in r.changed || "books" in r.changed) app.manga.tidyRead()
             if ("mangas" in r.changed) app.manga.arrived()
         } catch (e: Exception) { Log.w("Lumbre", "Sincronizar", e); error = e.message ?: "$e"; denied = e is Denied; expired = e is Expired }
         finally { busy = false; step = ""; one.unlock() }

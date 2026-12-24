@@ -19,7 +19,7 @@ import java.net.URLEncoder
  * enseñan las listas, y así pintar la biblioteca no obliga a leer miles de JSON (un manga con sus capítulos pasa de 100 KB).
  */
 class Base(context: Context, name: String? = "lumbre.db", private val root: File = context.filesDir) :
-    SQLiteOpenHelper(context, name, null, 1), Store {
+    SQLiteOpenHelper(context, name, null, 2), Store {
     init { setWriteAheadLoggingEnabled(name != null) }
 
     override fun onCreate(d: SQLiteDatabase) {
@@ -29,8 +29,12 @@ class Base(context: Context, name: String? = "lumbre.db", private val root: File
         d.execSQL("CREATE TABLE local(k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID")
         d.execSQL("CREATE TABLE visto(path TEXT PRIMARY KEY, id TEXT, size INTEGER NOT NULL, time INTEGER NOT NULL) WITHOUT ROWID")
         d.execSQL("CREATE TABLE enlace(id TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER NOT NULL) WITHOUT ROWID")
+        onUpgrade(d, 1, 2)
     }
-    override fun onUpgrade(d: SQLiteDatabase, from: Int, to: Int) {}
+    override fun onUpgrade(d: SQLiteDatabase, from: Int, to: Int) {
+        // cuánto se ha leído cada día; solo de este dispositivo. `manga`: el del capítulo, para sumarlos juntos aunque se borren
+        if (from < 2) d.execSQL("CREATE TABLE diario(book TEXT NOT NULL, day INTEGER NOT NULL, manga TEXT, ms INTEGER NOT NULL, PRIMARY KEY(book, day)) WITHOUT ROWID")
+    }
 
     private fun <T> query(sql: String, vararg a: String, f: (Cursor) -> T): List<T> = readableDatabase.rawQuery(sql, a).use { c -> ArrayList<T>(c.count).apply { while (c.moveToNext()) add(f(c)) } }
     // Un manga con miles de capítulos no cabe en la ventana de 2 MB de un Cursor: se lee a trozos
@@ -63,6 +67,23 @@ class Base(context: Context, name: String? = "lumbre.db", private val root: File
         if (!dirty()) setLocal("dirty", j(true))
         changed(table)
     }
+    /** Rehace los resúmenes si los guardó una versión que llevaba otra cosa. Tarda: nunca en el hilo principal. */
+    fun renew() {
+        if ((local("resumen") as? kotlinx.serialization.json.JsonPrimitive)?.content == "$SUMMARY") return
+        for (id in query("SELECT id FROM resumen") { it.getString(0) }) batch { get("mangas", id)?.let { r -> writableDatabase.update("resumen", ContentValues().apply { put("json", summary(r).toString()) }, "id = ?", arrayOf(id)) } }
+        setLocal("resumen", j(SUMMARY)); changed("mangas")
+    }
+
+    // ---- Tiempo de lectura ----
+
+    class Leido(val book: String, val day: Long, val manga: String?, val ms: Long)
+    fun addTime(book: String, manga: String?, ms: Long, day: Long) = batch {
+        writableDatabase.execSQL("INSERT OR IGNORE INTO diario(book, day, manga, ms) VALUES(?, ?, ?, 0)", arrayOf(book, day, manga)); writableDatabase.execSQL("UPDATE diario SET ms = ms + ? WHERE book = ? AND day = ?", arrayOf(ms, book, day))
+    }
+    /** El de otra app: se pone, no se suma, para que traer la misma copia dos veces no lo duplique. Va sin día. */
+    fun setTime(manga: String, ms: Long) { writableDatabase.insertWithOnConflict("diario", null, ContentValues().apply { put("book", "mihon#$manga"); put("day", 0L); put("manga", manga); put("ms", ms) }, SQLiteDatabase.CONFLICT_REPLACE) }
+    fun times(): List<Leido> = query("SELECT book, day, manga, ms FROM diario") { Leido(it.getString(0), it.getLong(1), it.getString(2), it.getLong(3)) }
+
     override fun summaries() = query("SELECT json FROM resumen") { JSON.parseToJsonElement(it.getString(0)).jsonObject }
     override fun dirty() = local("dirty") != null
     override fun clean() = setLocal("dirty", null)
@@ -109,6 +130,11 @@ class Base(context: Context, name: String? = "lumbre.db", private val root: File
     fun seen(): Map<String, Seen> = query("SELECT path, id, size, time FROM visto") { it.getString(0) to Seen(it.getString(1), it.getLong(2), it.getLong(3)) }.toMap()
     fun remember(f: File, id: String?) = remember(f.path, id, f.length(), f.lastModified())
     fun remember(path: String, id: String?, size: Long, time: Long) { writableDatabase.insertWithOnConflict("visto", null, ContentValues().apply { put("path", path); put("id", id); put("size", size); put("time", time) }, SQLiteDatabase.CONFLICT_REPLACE) }
+    /** Lo que ocupa cada archivo guardado por Lumbre; los que se leen desde su carpeta no cuentan. */
+    fun ownSizes(): Map<String, Long> = dir("libros").listFiles().orEmpty().associate { it.name to it.length() }
+    fun coversSize(): Long = dir("portadas").listFiles().orEmpty().sumOf { it.length() }
+    /** Archivos del dispositivo de los que hay libro: dirección → id. */
+    fun links(): Map<String, String> = query("SELECT path, id FROM enlace") { it.getString(0) to it.getString(1) }.toMap()
     fun linked(id: String): String? = query("SELECT path FROM enlace WHERE id = ?", id) { it.getString(0) }.firstOrNull()
     /** Tras mover, renombrar o borrar (to = null) un archivo o carpeta, actualiza lo que apuntaba allí. */
     fun relocate(from: String, to: String?) = batch {

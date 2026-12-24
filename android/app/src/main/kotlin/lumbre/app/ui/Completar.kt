@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import lumbre.app.datos.Item
 import lumbre.app.datos.pdfText
 import lumbre.app.datos.thumb
@@ -43,7 +44,7 @@ fun Estado.coverMenu(table: String, id: String, title: String) = task {
 
 private fun volumes(l: List<Item>) = l.filter { it.manga == null && !it.trash && !it.doc && !it.priv }.map { Volume(it.id, it.title, it.author, it.name, it.series, it.pos) }
 private fun Estado.rejected() = (JsonObjectOf(db.local("noSeries"))).strs("l").toSet()
-private fun JsonObjectOf(v: JsonElement?) = kotlinx.serialization.json.JsonObject(if (v == null) emptyMap() else mapOf("l" to v))
+private fun JsonObjectOf(v: JsonElement?) = JsonObject(if (v == null) emptyMap() else mapOf("l" to v))
 @Composable
 fun SeriesCard(s: Estado) {
     val all = s.items ?: return; var turn by remember { mutableIntStateOf(0) }
@@ -52,7 +53,7 @@ fun SeriesCard(s: Estado) {
         if (found.isNotEmpty()) Surface(color = pal.card, shape = MaterialTheme.shapes.medium) { Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(if (found.size == 1) "Parece que hay una serie más" else "Parece que hay ${found.size} series más", fontWeight = FontWeight.SemiBold); Small("Por cómo se llaman tus libros.") }; Main("Ver") { s.seriesSheet(found) { turn++ } }
         } }
-        val none = all.filter { it.manga == null && !it.trash && !it.doc && !it.priv && it.series.isEmpty() }; if (none.isNotEmpty()) Row { Chip("Buscar series por internet", icon = "search") { s.complete(none) } }
+        val none = all.filter { it.manga == null && !it.trash && !it.doc && !it.priv && it.series.isEmpty() }; FoundCard(s); if (none.isNotEmpty()) Row { Chip("Buscar series por internet", icon = "search") { s.complete(none, "series") } }
     }
 }
 private fun Estado.seriesSheet(l: List<Proposal>, done: () -> Unit) {
@@ -73,36 +74,90 @@ private fun Estado.seriesSheet(l: List<Proposal>, done: () -> Unit) {
 @Composable
 fun AuthorsCard(s: Estado) {
     val none = remember(s.items) { s.items.orEmpty().filter { it.manga == null && !it.trash && !it.doc && !it.priv && it.author.isEmpty() } }
-    if (none.isNotEmpty()) Row(Modifier.padding(16.dp, 10.dp)) { Chip("Buscar los autores que faltan (${none.size})", icon = "search") { s.complete(none) } }
+    Column(Modifier.padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) { FoundCard(s); if (none.isNotEmpty()) Row { Chip("Buscar los autores que faltan (${none.size})", icon = "search") { s.complete(none, "autores") } } }
 }
-/** Un dato que se podría cambiar. */
-private class Cambio(val book: Item, val key: String, val name: String, val was: String, val now: String, val more: Map<String, JsonElement> = emptyMap(), val cover: Long = 0) { var on by mutableStateOf(was.isEmpty()) }
-fun Estado.complete(books: List<Item>) = task {
-    val list = books.filter { !it.priv && (books.size == 1 || !it.doc) }; if (list.isEmpty()) return@task; val one = list.size == 1
-    if (!prefs.local("openLibrary")) { if (!confirm("Buscar en internet", "Se pregunta a Open Library, un catálogo libre, por el ISBN del libro o, si no lo lleva, por su título y su autor. No se envía nada más, y nunca se pregunta por documentos ni por lo que tengas oculto.", "Buscar")) return@task; prefs.saveLocal("openLibrary" to j(true)) }
-    val found = mutableStateListOf<Cambio>(); var done by mutableIntStateOf(0); var error by mutableStateOf<String?>(null); var job: Job? = null
-    sheet(if (one) "Completar datos" else "Completar datos (${list.size} libros)", lazy = true, onClose = { job?.cancel() }, actions = { close -> val go = found.filter { it.on }; Main(if (go.isEmpty()) "Guardar" else "Guardar ${go.size}", enabled = go.isNotEmpty()) { close(); task {
-        for ((b, l) in go.groupBy { it.book }) { io { lib.update(b.id, *l.filter { it.cover == 0L }.flatMap { listOf(it.key to j(it.now)) + it.more.toList() }.toTypedArray()) }
-            for (c in l) if (c.cover != 0L) runCatching { val x = io { HTTP.newCall(Request.Builder().url("https://covers.openlibrary.org/b/id/${c.cover}-L.jpg").header("User-Agent", "Lumbre").build()).execute().use { r -> if (r.isSuccessful) r.body!!.byteStream().readUpTo(20 shl 20) else null } }; if (x != null) wearCover("books", b.id, x) } }
-        toast("Datos guardados")
-    } } }) { Column(Modifier.padding(horizontal = 20.dp)) {
-        if (done < list.size && error == null) { Small("Buscando: $done de ${list.size}. Va despacio a propósito, para no saturar el catálogo; lo que cierres ahora se queda sin buscar."); Bar(done / list.size.toFloat(), Modifier.padding(vertical = 8.dp)) } else Small(error ?: if (found.isEmpty()) (if (one) "Open Library no tiene más datos de este libro." else "Open Library no tiene nada que añadir.") else "Marca lo que quieras guardar. Lo que ya tenía otro valor viene sin marcar.")
-        LazyColumn { items(found, { "${it.book.id}${it.key}" }) { c -> val first = found.firstOrNull { it.book === c.book } === c
-            Column { if (first && !one) Text(c.book.title, Modifier.padding(top = 12.dp), fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth().clickable { c.on = !c.on }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("${c.name}: ${c.now}"); if (c.was.isNotEmpty()) Small("Ahora: ${c.was}") }; Checkbox(c.on, null, Modifier.padding(8.dp)) } }
-        } }
-    } }
-    job = scope.launch {
-        val ol = OpenLibrary()
-        for (b in list) { try {
-            val f = io { db.file(b.id) }; val isbn = f?.let { io { if (b.format == "pdf") runCatching { pdfText(it) }.getOrNull()?.let { t -> if (t.contains("ISBN", true)) isbns(t.substring(t.indexOf("ISBN", ignoreCase = true))).firstOrNull() else null } else isbnOf(it, b.format) } }
-            val r = runInterruptible(kotlinx.coroutines.Dispatchers.IO) { ol.find(isbn, b.title, b.author) }
-            if (r != null) {
-                if (r.author.isNotEmpty() && !b.author.split(", ").any { sameWho(it, r.author) }) found += Cambio(b, "author", "Autor", b.author, r.author)
-                if (one && r.title.isNotEmpty() && bareTitle(r.title) != bareTitle(b.title)) found += Cambio(b, "title", "Título", b.title, r.title)
-                if (r.series.isNotEmpty() && bareTitle(r.series) != bareTitle(b.series)) found += Cambio(b, "series", "Serie", b.series, r.series + if (r.pos.isNotEmpty()) " (${r.pos})" else "", mapOf("series" to j(r.series), "seriesPos" to j(r.pos)))
-                if (r.cover > 0 && (one || io { db.cover(b.id) == null })) found += Cambio(b, "cover", "Carátula", if (io { db.cover(b.id) } != null) "la que tiene" else "", "la de Open Library", cover = r.cover)
+/** Un dato que se podría cambiar. `title`: el del libro, para enseñarlo sin volver a leerlo. */
+class Cambio(val book: String, val title: String, val key: String, val name: String, val was: String, val now: String, val more: Map<String, JsonElement> = emptyMap(), val cover: Long = 0) {
+    var on by mutableStateOf(was.isEmpty())
+    fun save() = JsonObject(mapOf("b" to j(book), "t" to j(title), "k" to j(key), "n" to j(name), "w" to j(was), "v" to j(now), "m" to JsonObject(more), "c" to j(cover)))
+    constructor(o: JsonObject) : this(o.str("b") ?: "", o.str("t") ?: "", o.str("k") ?: "", o.str("n") ?: "", o.str("w") ?: "", o.str("v") ?: "", (o["m"] as? JsonObject).orEmpty(), o.long("c"))
+}
+/** Lo que Open Library sabe de un libro y Lumbre no. Tarda: a una petición por segundo. */
+private fun lookFor(app: lumbre.app.Lumbre, ol: OpenLibrary, b: Item, one: Boolean): List<Cambio> {
+    val db = app.db; val f = db.file(b.id); val isbn = f?.let { if (b.format == "pdf") runCatching { pdfText(it) }.getOrNull()?.let { t -> if (t.contains("ISBN", true)) isbns(t.substring(t.indexOf("ISBN", ignoreCase = true))).firstOrNull() else null } else isbnOf(it, b.format) }
+    val r = ol.find(isbn, b.title, b.author) ?: return emptyList(); val found = ArrayList<Cambio>()
+    if (r.author.isNotEmpty() && !b.author.split(", ").any { sameWho(it, r.author) }) found += Cambio(b.id, b.title, "author", "Autor", b.author, r.author)
+    if (one && r.title.isNotEmpty() && bareTitle(r.title) != bareTitle(b.title)) found += Cambio(b.id, b.title, "title", "Título", b.title, r.title)
+    if (r.series.isNotEmpty() && bareTitle(r.series) != bareTitle(b.series)) found += Cambio(b.id, b.title, "series", "Serie", b.series, r.series + if (r.pos.isNotEmpty()) " (${r.pos})" else "", mapOf("series" to j(r.series), "seriesPos" to j(r.pos)))
+    if (r.cover > 0 && (one || db.cover(b.id) == null)) found += Cambio(b.id, b.title, "cover", "Carátula", if (db.cover(b.id) != null) "la que tiene" else "", "la de Open Library", cover = r.cover)
+    return found
+}
+/** Una búsqueda de muchos libros: sigue sola, guarda lo que encuentra según llega y se retoma donde iba. Nada cambia hasta que se acepta. */
+class Fichas(private val app: lumbre.app.Lumbre, private val catalog: () -> OpenLibrary = { OpenLibrary() }) {
+    private val saved = (app.db.local("completar") as? JsonObject) ?: JsonObject(emptyMap())
+    var left by mutableStateOf(saved.strs("left")); private set
+    var total by mutableIntStateOf(saved.long("total").toInt()); private set
+    var found by mutableStateOf(saved.objs("found").map(::Cambio)); private set
+    var error by mutableStateOf<String?>(null); private set
+    private var what = saved.str("what") ?: "datos"; private var held = saved.yes("held")
+    val busy get() = app.tareas.of("fichas") != null
+    @Synchronized private fun save() = app.db.setLocal("completar", if (left.isEmpty() && found.isEmpty()) null else JsonObject(mapOf("left" to j(left), "total" to j(total), "what" to j(what), "held" to j(held), "found" to kotlinx.serialization.json.JsonArray(found.map { it.save() }))))
+    fun add(ids: List<String>, what: String) { if (left.isEmpty()) { total = 0; this.what = what } else if (what != this.what) this.what = "datos"; val new = ids.filter { it !in left }; left = left + new; total += new.size; go() }
+    fun resume() { if (left.isNotEmpty() && !held) go() }
+    fun drop(l: Collection<Cambio>) { synchronized(this) { found = found - l.toSet() }; save() }
+    fun forget() { left = emptyList(); save() }
+    fun go() {
+        held = false; error = null; save(); if (busy || left.isEmpty()) return
+        app.tareas.run("fichas", "Buscando $what", { hold -> held = true; save(); app.tareas.of("fichas")?.job?.cancel() }) {
+            val ol = catalog(); val books = app.db.items().associateBy { it.id }
+            while (left.isNotEmpty()) {
+                val id = left.first(); at(total - left.size + 1, total); val b = books[id]
+                // pudo ocultarse o irse a la papelera mientras tanto
+                if (b != null && !b.trash && app.db.get("books", id)?.let { it.deleted || it.yes("priv") } == false) try {
+                    val l = runInterruptible(kotlinx.coroutines.Dispatchers.IO) { lookFor(app, ol, b, false) }; synchronized(this@Fichas) { found = found.filter { it.book != id } + l }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { error = if (!app.manga.online()) "No hay conexión a internet." else e.message ?: "$e"; held = true; save(); return@run "$error Quedan ${left.size} por buscar: se puede seguir desde Autores o Series." }
+                left = left - id; save()
             }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { error = if (!manga.online()) "No hay conexión a internet." else e.message ?: "$e"; return@launch }; done++ }
+            val n = found.map { it.book }.distinct().size; if (n == 0) "Open Library no tiene nada que añadir" else "Encontré datos para ${few(n, "libro", "libros")}. Revísalos en Autores o en Series."
+        }
     }
+}
+/** En Autores y en Series: lo encontrado y sin revisar, o lo que quedó por buscar. */
+@Composable
+private fun FoundCard(s: Estado) {
+    val f = s.app.fichas; val n = f.found.filter { it.book !in s.veiled }.map { it.book }.distinct().size; if (n == 0 && (f.left.isEmpty() || f.busy)) return
+    Surface(color = pal.card, shape = MaterialTheme.shapes.medium) { Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(if (n > 0) "Datos encontrados para ${few(n, "libro", "libros")}" else "Una búsqueda a medias", fontWeight = FontWeight.SemiBold); Small(if (f.left.isNotEmpty()) "Quedan ${f.left.size} por buscar." else "Nada cambia hasta que lo aceptes.") }; Main("Revisar") { s.reviewFound() }
+    } }
+}
+private suspend fun Estado.keep(go: List<Cambio>) {
+    for ((id, l) in go.groupBy { it.book }) { io { lib.update(id, *l.filter { it.cover == 0L }.flatMap { listOf(it.key to j(it.now)) + it.more.toList() }.toTypedArray()) }
+        for (c in l) if (c.cover != 0L) runCatching { val x = io { HTTP.newCall(Request.Builder().url("https://covers.openlibrary.org/b/id/${c.cover}-L.jpg").header("User-Agent", "Lumbre").build()).execute().use { r -> if (r.isSuccessful) r.body!!.byteStream().readUpTo(20 shl 20) else null } }; if (x != null) wearCover("books", id, x) } }
+    toast("Datos guardados")
+}
+@Composable
+private fun Changes(l: List<Cambio>, one: Boolean) = LazyColumn { items(l, { "${it.book}${it.key}" }) { c -> val first = l.firstOrNull { it.book == c.book } === c
+    Column { if (first && !one) Text(c.title, Modifier.padding(top = 12.dp), fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().clickable { c.on = !c.on }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("${c.name}: ${c.now}"); if (c.was.isNotEmpty()) Small("Ahora: ${c.was}") }; Checkbox(c.on, null, Modifier.padding(8.dp)) } }
+} }
+/** Lo que va encontrando la búsqueda larga. Cerrarla no la para. */
+fun Estado.reviewFound() { val f = app.fichas; sheet("Datos encontrados", lazy = true, actions = { close -> val l = f.found.filter { it.book !in veiled }; val go = l.filter { it.on }
+    if (f.busy) TextButton({ app.tareas.of("fichas")?.let { app.tareas.stop(it) } }) { Text("Parar") } else if (l.isNotEmpty() || f.left.isNotEmpty()) TextButton({ task { if (confirm("Descartar lo encontrado", "Se olvidará lo que ha encontrado esta búsqueda. Tus libros se quedan como están.", "Descartar")) { f.forget(); f.drop(f.found); close() } } }) { Text("Descartar") }
+    Main(if (go.isEmpty()) "Guardar" else "Guardar ${go.size}", enabled = go.isNotEmpty()) { if (!f.busy) close(); f.drop(l); task { keep(go) } } }) { Column(Modifier.padding(horizontal = 20.dp)) {
+        val l = f.found.filter { it.book !in veiled }
+        if (f.busy) { Small("${app.tareas.of("fichas")?.text}. Va despacio a propósito, para no saturar el catálogo. Puedes cerrar esto y seguir a lo tuyo: se avisa al terminar."); Bar((f.total - f.left.size) / f.total.coerceAtLeast(1).toFloat(), Modifier.padding(vertical = 8.dp)) }
+        else if (f.left.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { Small("${f.error ?: "Búsqueda parada."} Quedan ${f.left.size} por buscar.", Modifier.weight(1f)); TextButton({ f.go() }) { Text("Seguir") } }
+        else Small(if (l.isEmpty()) "Open Library no tiene nada que añadir." else "Marca lo que quieras guardar; lo demás se descarta. Lo que ya tenía otro valor viene sin marcar.")
+        Changes(l, false)
+    } } }
+/** `what`: qué se busca, para decirlo mientras dura. */
+fun Estado.complete(books: List<Item>, what: String = "datos") = task {
+    val list = books.filter { !it.priv && (books.size == 1 || !it.doc) }; if (list.isEmpty()) return@task
+    if (!prefs.local("openLibrary")) { if (!confirm("Buscar en internet", "Se pregunta a Open Library, un catálogo libre, por el ISBN del libro o, si no lo lleva, por su título y su autor. No se envía nada más, y nunca se pregunta por documentos ni por lo que tengas oculto.", "Buscar")) return@task; prefs.saveLocal("openLibrary" to j(true)) }
+    if (list.size > 1) { picked.clear(); askTasks(); app.fichas.add(list.map { it.id }, what); reviewFound(); return@task }
+    val found = mutableStateListOf<Cambio>(); var done by mutableStateOf(false); var error by mutableStateOf<String?>(null); var job: Job? = null
+    sheet("Completar datos", lazy = true, onClose = { job?.cancel() }, actions = { close -> val go = found.filter { it.on }; Main(if (go.isEmpty()) "Guardar" else "Guardar ${go.size}", enabled = go.isNotEmpty()) { close(); task { keep(go) } } }) { Column(Modifier.padding(horizontal = 20.dp)) {
+        if (!done && error == null) { Small("Buscando…"); LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) } else Small(error ?: if (found.isEmpty()) "Open Library no tiene más datos de este libro." else "Marca lo que quieras guardar. Lo que ya tenía otro valor viene sin marcar."); Changes(found, true)
+    } }
+    job = scope.launch { try { found += runInterruptible(kotlinx.coroutines.Dispatchers.IO) { lookFor(app, OpenLibrary(), list[0], true) }; done = true } catch (e: CancellationException) { throw e } catch (e: Exception) { error = if (!manga.online()) "No hay conexión a internet." else e.message ?: "$e" } }
 }

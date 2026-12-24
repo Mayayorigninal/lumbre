@@ -89,14 +89,6 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 
 ## Pendiente
 - **Sin descargas públicas todavía** (decidido el 2026-12-24): se publicarán versiones cuando la de PC iguale a la de Android y las dos sean estables.
-- **Plan para Android aprobado por el usuario el 2026-12-24**, tras comparar con Mihon (detalles de cada punto, más abajo):
-  - **0.6.3:** que lo oculto no asome en ningún sitio, y ocultar libros y documentos.
-  - **0.7, «Mi lista»:** vistas compacta, amplia, solo portadas, lista y la completa de libros; títulos por fila (también en libros); sobre la portada, por leer (de fábrica), descargados e idioma;
-    botón de seguir leyendo, apagado de fábrica. Filtros de tres estados (incluir, excluir, nada): descargados, por leer, empezados y «Publicación terminada», con «Filtrado: n de m» a la vista y
-    un botón para quitarlo. Orden: añadir capítulos restantes, capítulo más reciente e invertir; «Sorpréndeme» abre uno sin empezar.
-  - **0.8:** tareas largas en segundo plano con su cola, historial, modo incógnito (sin rastro y con aviso visible) y almacenamiento (cuánto ocupa cada manga, borrar lo leído).
-  - **Después:** estadísticas, con libros y sin lo oculto; el tiempo ya leído viene en la copia de Mihon (`history`, campo 104 del manga: 1 dirección, 2 última lectura, 3 duración).
-  - **Descartado:** última comprobación, fecha de obtención y número de capítulos como orden, filtro de favoritos, interruptor «Solo descargados» y «Apóyanos».
 - **Idea investigada el 2026-12-24 y sin decidir:** aprender idiomas (solo Android). Guardar la frase de cada palabra y enviarla a AnkiDroid (su API, opcional);
   repaso propio con FSRS solo si se echa en falta. Japonés en manga: tocar un bocadillo, leerlo y buscarlo. Partir de Yomihon (Apache 2.0:
   `FastOcrEngine`, `JapaneseDeinflector`, diccionarios Yomitan) con los modelos `mocr_2025` de `bluolightning/manga-ocr-tflite` (unos 80 MB, descarga aparte con huella fijada).
@@ -104,28 +96,12 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 - **Idea investigada el 2026-12-24, sin decidir y sin empezar:** ayuda para elegir extensiones. No existe un top fiable de extensiones, solo de webs, y enlazar uno de fábrica
   rompería la regla de no sugerir fuentes (Mihon tampoco lo hace). Propuesto: un enlace que ponga cada usuario en Ajustes, vacío de fábrica, y ordenar las fuentes instaladas
   por lo que se usan, tardan y fallan, medido solo en el dispositivo.
-- **Pedido por el usuario el 2026-12-24, sin empezar (Android, próxima versión):** elegir cómo se ve «Mi lista» de manga, con las mismas vistas que los libros (`VIEWS`:
-  completa, breve, miniaturas y cuadrícula); hoy solo hay cuadrícula (`Cell` y `Grid` en `ui/MangaUi.kt`). En la misma hoja que el orden (`mangaOrder`), con ajuste propio, aparte del de los libros.
-  Mantener la selección (`pick`), la barra lateral y el orden en las cuatro.
-- **Pedido por el usuario el 2026-12-24, sin empezar (Android, próxima versión):** que las búsquedas largas sigan al salir de su pantalla, con una notificación que diga por dónde van
-  y un botón para pararlas. Hoy `complete` (`ui/Completar.kt`, autores y series) se cancela al cerrar la hoja y pierde lo encontrado; hay que guardarlo según llega, poder seguir donde
-  iba y revisarlo después: nada se cambia sin que lo acepte el usuario. Lo mismo para buscar capítulos en toda la lista, descargar y AniList (`manga.step`), que ya siguen dentro de la app
-  pero sin notificación, y para cambiar de fuente varios (`ui/ComparaUi.kt`). Un solo sitio para todas: trabajo de WorkManager en primer plano (`setForeground`, tipo `dataSync` y sus permisos).
-  La notificación nunca dice un título oculto; sin permiso de avisos, el progreso se ve dentro de la app.
-- **Error visto por el usuario el 2026-12-24, lo primero de la próxima versión (Android):** en «Formatos» sale lo que se ocultó. Leído en el código, sin reproducir todavía:
-  1) `formats` y `folders` (`SECTIONS` en `ui/App.kt`; igual en `sections.js` del PC) no quitan capítulos de manga ni documentos, como sí hacen `authors` y `series`.
-  2) Lo oculto se filtra en `shown` (`ui/Estado.kt`) por el manga de cada libro, y hay huecos: `unfollow` llama a `here.leave` antes de `keepHidden`, así que los capítulos del
-  dispositivo de un manga oculto cambian de dueño sin la marca `priv`; en `settle` pasa igual con los que no encuentran su capítulo.
-  El usuario confirma que lo que ve es lo oculto (caso 2). Arreglo: `keepHidden` antes de `leave`, y que `shown` mire también `hiddenSeries()`, no solo el manga del libro.
-  Descargas y Explorar archivos enseñan los nombres de todos los archivos sin mirar qué está oculto: quitarlos ahí también mientras las ocultas estén cerradas.
-  Añadir una prueba que oculte y recorra todas las secciones, Citas y el buscador incluidos.
-- **Pedido por el usuario el 2026-12-24, sin empezar (Android, próxima versión):** ocultar libros y documentos, uno o varios, con el mismo PIN que los mangas. Ya hay marca (`priv`, se sincroniza)
-  y `shown` la respeta, pero solo si hay alguna categoría de manga oculta (`hidden.isEmpty()` sale antes; igual en `shownBooks` del PC): sin eso, un libro oculto se vería.
-  Falta: «Ocultar» en el menú del libro, en la selección y en Documentos, con «Deshacer» y `offerPin`; una entrada «Ocultos» para verlos y devolverlos; y comprobar «Leyendo ahora», Citas,
-  diccionario, Dispositivo y nube, Modo niños y notificaciones. Decir al usuario que el archivo sigue en el dispositivo y otras apps lo ven.
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
-- **PC, para igualar a Android 0.6** (sin prisa): documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
+- **Descartado por el usuario para «Mi lista»:** ordenar por última comprobación, fecha de obtención o número de capítulos, filtro de favoritos, interruptor general «Solo descargados» y «Apóyanos».
+- **PC, para igualar a Android 0.7** (sin prisa): sección «Ocultos» para libros y documentos (`priv`; hoy el PC los esconde, pero solo se devuelven desde Android) y que Formatos y Carpetas no saquen capítulos de manga;
+  vistas, títulos por fila, filtros de tres estados y órdenes nuevos de «Mi lista» (`ui/MiLista.kt`); cola de descargas, historial, modo incógnito, almacenamiento y estadísticas (`ui/Rastro.kt`), y no perder
+  la búsqueda de autores al cerrarla. De la 0.6: documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
   (`nucleo/Fichas.kt`), marcar varios libros o mangas a la vez (`ui/Elegir.kt`), orden de la lista de manga que no cambie al leer (`sortMangas`), «Actualizaciones» con carátulas y ofrecer el PIN al ocultar, leer capítulos sin descargarlos (los registros `online: true` no tienen archivo: ahora no se pueden abrir allí), páginas dobles partidas o giradas, comparar fuentes y,
   de la 0.5, ocultar un manga desde su ficha (`hide` y `unhide` en `manga/Manga.kt`), conservar `disp` y `nodisp` al cambiar de fuente y al sincronizar
   (`nucleo/Unir.kt`; sin comprobar en `migrate.js`), barra lateral para recorrer listas largas (`ui/Barra.kt`), orden por fecha del archivo y

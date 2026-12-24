@@ -139,11 +139,15 @@ class Biblioteca(private val c: Context, val db: Base, private val prefs: Ajuste
     fun ownCover(id: String): ByteArray? { val b = db.get("books", id) ?: return null; val f = db.file(id) ?: return null; val format = b.str("format") ?: return null
         return runCatching { readMeta(f, b.str("name") ?: "", format) { if (format == "pdf") pdfMeta(f) else Meta(cover = if (format in setOf("cbr", "cb7", "cbt")) archiveCover(f) else null) }.cover?.let(::thumb) }.getOrNull() }
 
-    fun update(id: String, vararg p: Pair<String, JsonElement>) { db.get("books", id)?.takeIf { !it.deleted }?.let { db.put("books", it.with(*p)) } }
+    fun update(id: String, vararg p: Pair<String, JsonElement>) { db.get("books", id)?.takeIf { !it.deleted }?.let { b ->
+        val r = db.put("books", b.with(*p)); val m = r.str("manga"); val url = r.str("chapter")
+        if (m != null && url != null && r.yes("done") != b.yes("done")) readIn(db, m, listOf(url), r.yes("done"))
+    } }
     /** La posición lleva su propia marca de tiempo: leer no pisa cambios de datos hechos en otro equipo. */
     fun savePosition(id: String, cfi: String?, progress: Double, more: Map<String, JsonElement> = emptyMap()) {
         val b = db.get("books", id)?.takeIf { !it.deleted } ?: return; val now = System.currentTimeMillis()
         db.putRaw("books", JsonObject(b + (if (cfi != null) mapOf("cfi" to j(cfi)) else emptyMap()) + mapOf("progress" to j(progress), "opened" to j(now), "pu" to j(now)) + more))
+        val m = b.str("manga"); val url = b.str("chapter"); if (m != null && url != null && progress > .98 && (b.num("progress") ?: 0.0) <= .98) readIn(db, m, listOf(url))
     }
     fun destroy(id: String) = db.batch {
         db.dropFile(id); db.dropCover(id)

@@ -98,6 +98,80 @@ class BaseTest {
         val by = { how: String, x: List<Rec> -> lumbre.app.ui.sortMangas(x, how, mapOf("b" to 9L)).map { it.id } }
         assertEquals(listOf("a", "b", "c"), by("title", l)); assertEquals(by("title", l), by("title", l.map { it.with("fresh" to j(0)) })); assertEquals(listOf("c", "a", "b"), by("fresh", l)); assertEquals(listOf("b", "a", "c"), by("read", l)); assertEquals(listOf("b", "a", "c"), by("added", l))
     }
+    @Test fun `filtros y ordenes de la lista`() {
+        val m = { id: String, left: Int, date: Long -> JsonObject(mapOf("id" to j(id), "title" to j(id), "left" to j(left), "chapters" to JsonArray(listOf(JsonObject(mapOf("date" to j(date))))))) }; val l = listOf(m("a", 1, 5), m("b", 9, 0), m("c", 1, 7))
+        val by = { how: String, flip: Boolean -> lumbre.app.ui.sortMangas(l, how, flip = flip).map { it.id } }
+        assertEquals(listOf("b", "a", "c"), by("left", false)); assertEquals(listOf("a", "c", "b"), by("left", true)); assertEquals(listOf("c", "a", "b"), by("latest", false)); assertEquals(listOf("c", "b", "a"), by("title", true))
+        assertEquals(listOf(true, true, true, false, false, true), listOf(0 to true, 0 to false, 1 to true, 1 to false, 2 to true, 2 to false).map { (h, y) -> lumbre.app.ui.passes(h, y) })
+    }
+    @Test fun `el historial va por dias y se puede quitar`() {
+        val day = 86_400_000L; val now = System.currentTimeMillis(); val at = startOf(now) + 3_600_000
+        for ((id, m, t) in listOf(Triple("a", null, at), Triple("c1", "m", at + 1), Triple("c2", "m", at + 2), Triple("c0", "m", at - 2 * day), Triple("n", null, 0L))) db.put("books", book(id, "opened" to j(t), *(if (m != null) arrayOf("manga" to j(m)) else emptyArray())))
+        val h = lumbre.app.ui.historyOf(db.items(), emptyMap(), 0); assertEquals(listOf(listOf("c2", "c1"), listOf("a"), listOf("c0")), h.map { x -> x.items.map { it.id } })
+        assertEquals(listOf("a", "c0"), lumbre.app.ui.historyOf(db.items(), mapOf("c1" to at + 1, "c2" to at + 2), 0).map { it.last.id }); assertEquals(0, lumbre.app.ui.historyOf(db.items(), emptyMap(), at + 5).size)
+        // volver a leerlo lo devuelve
+        db.put("books", book("c2", "opened" to j(at + 9), "manga" to j("m"))); assertEquals("c2", lumbre.app.ui.historyOf(db.items(), mapOf("c2" to at + 2), 0)[0].last.id)
+    }
+    @Test fun `el tiempo se suma y el de Mihon no se duplica`() {
+        db.addTime("a", null, 1000, 5); db.addTime("a", null, 500, 5); db.addTime("a", "m", 1, 6); db.setTime("m", 90); db.setTime("m", 90)
+        assertEquals(listOf(1500L, 1L, 90L), db.times().sortedBy { if (it.day == 0L) 9 else it.day }.map { it.ms })
+    }
+    @Test fun `una base de la 0_6 se abre y rehace sus resumenes`() {
+        val c = ApplicationProvider.getApplicationContext<android.content.Context>(); val root = Files.createTempDirectory("vieja").toFile(); c.deleteDatabase("vieja.db"); val old = Base(c, "vieja.db", root)
+        old.put("mangas", JsonObject(mapOf("id" to j("m"), "read" to j(listOf("/1")), "chapters" to JsonArray((1..3).map { JsonObject(mapOf("url" to j("/$it"))) }))))
+        old.writableDatabase.run { execSQL("DROP TABLE diario"); execSQL("UPDATE resumen SET json = '{\"id\":\"m\"}'"); version = 1 }; old.close()
+        val b = Base(c, "vieja.db", root); assertEquals(0L, b.summaries().single().long("left")); b.renew(); assertEquals(2L, b.summaries().single().long("left")); b.addTime("x", null, 5, 1); assertEquals(1, b.times().size); b.close()
+    }
+    /** Todo lo que enseñan las secciones, los grupos y el buscador con lo que recibe la pantalla. */
+    private fun everything(l: List<Item>) = SECTIONS.filterNotNull().flatMap { s -> s.filter?.let(l::filter)?.map { it.title } ?: s.group?.let { g -> l.flatMap(g) }.orEmpty() } + l.map { it.search }
+    @Config(sdk = [28], application = Lumbre::class) @Test fun `lo oculto no asoma en ninguna seccion`() {
+        val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val mg = app.manga; val dir = Files.createTempDirectory("ajeno").toFile()
+        val see = { val l = db.items(); val off = mg.hiddenOf(l); everything(if (app.hiddenOpen) l else l.filter { it.id !in off }).filter { "secret" in it.lowercase() } }
+        // un libro y un documento, sin ninguna categoría de manga oculta
+        db.put("books", book("l", "title" to j("Secreto libro"), "series" to j("Secreta"), "author" to j("Secretario"), "folder" to j("secretos"), "cols" to j(listOf("Secretas")), "opened" to j(5), "fav" to j(true))); db.put("books", book("d", "title" to j("Secreto papel"), "kind" to j("doc"), "format" to j("pdf")))
+        assertTrue(see().isNotEmpty()); for (id in listOf("l", "d")) app.lib.update(id, "priv" to j(true)); assertEquals(emptyList<String>(), see()); assertEquals(setOf("l", "d"), mg.hiddenOf(db.items()))
+        mg.open(null); assertTrue(see().isNotEmpty()); mg.lock()
+        // un manga con un capítulo descargado, otro que solo está en la carpeta de Mihon y no casa con la lista, y otro más
+        val f = { n: String -> File(dir, "$n.cbz").apply { java.util.zip.ZipOutputStream(outputStream()).use { z -> z.putNextEntry(java.util.zip.ZipEntry("1.jpg")); z.write(n.toByteArray()); z.closeEntry() } } }; val a = f("uno"); val b = f("suelto")
+        val s = Serie("Mihon", "Web (ES)", "Secreto manga", "", null, listOf(Chapter(a, "Uno", 1.0, 0, chapterTag("/c1")), Chapter(b, "Suelto", null, 0))); mg.here.keep(listOf(s)); val id = "5:/s"
+        db.put("mangas", JsonObject(mapOf("id" to j(id), "source" to j("5"), "url" to j("/s"), "title" to j("Secreto manga"), "read" to j(emptyList()), "chapters" to JSON.parseToJsonElement("[{\"url\":\"/c1\",\"name\":\"Cap 1\",\"number\":1}]"))))
+        for (c in s.chapters) app.lib.savePosition(app.lib.import(c.file, c.file.name, true, s.fields(c)).book.id, null, .5); mg.here.settle(); db.put("books", book("w", "title" to j("Secreto web"), "manga" to j(id), "chapter" to j("/c9"), "online" to j(true)))
+        assertEquals(4, db.items().count { it.manga != null || it.id == "l" }); assertTrue(see().isNotEmpty())
+        assertEquals(listOf(id), mg.hide(listOf(id))); assertEquals(emptyList<String>(), see()); assertEquals(setOf(a.path, b.path, dir.path), mg.hiddenPaths())
+        // olvidando las carpetas, como recién abierta la app, sigue oculto
+        mg.here.forget(); assertEquals(emptyList<String>(), see()); mg.here.keep(listOf(s))
+        // al dejar de seguirlo tampoco aparece: era el fallo de la 0.6
+        mg.unfollow(mg.lista.live(id)!!); assertNull(mg.lista.live(id)); assertEquals(emptyList<String>(), see()); mg.here.forget(); assertEquals(emptyList<String>(), see()); assertTrue(db.items().filter { it.manga != null }.all { it.priv })
+        // y devolver un manga devuelve también sus capítulos
+        for (x in db.items()) db.tombstone("books", x.id); db.put("mangas", JsonObject(mapOf("id" to j("6:/t"), "source" to j("6"), "url" to j("/t"), "title" to j("Secreto dos")))); db.put("books", book("t", "title" to j("Secreto t"), "manga" to j("6:/t")))
+        mg.hide(listOf("6:/t")); assertEquals(emptyList<String>(), see()); mg.unhide("6:/t"); assertTrue(see().isNotEmpty()); mg.unfollow(mg.lista.live("6:/t")!!); assertEquals(false, db.items().single().priv)
+        db.tombstone("books", "t"); for (c in mg.cats()) mg.hideCat(c, false)
+    }
+    @Config(sdk = [28], application = Lumbre::class) @Test fun `la busqueda de datos guarda lo que encuentra y se retoma`() {
+        val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val asked = ArrayList<String>(); val fail = java.util.concurrent.atomic.AtomicBoolean()
+        val web = java.net.ServerSocket(0, 9, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) { while (!web.isClosed) runCatching { web.accept().use { x ->
+            val r = x.getInputStream().bufferedReader(); val q = java.net.URLDecoder.decode(r.readLine(), "UTF-8"); while (!r.readLine().isNullOrEmpty()) { /* cabeceras */ }
+            synchronized(asked) { asked += q }; val t = Regex("[?&]title=([^&]*)").find(q)?.groupValues?.get(1) ?: ""
+            val b = if (fail.get()) "" else "{\"docs\":[{\"title\":\"$t\",\"author_name\":[\"Ana Soler\"]}]}"
+            x.getOutputStream().write("HTTP/1.1 ${if (fail.get()) "500 Mal" else "200 OK"}\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b".toByteArray())
+        } } }
+        val base = "http://127.0.0.1:${web.localPort}"; val wait = { ok: () -> Boolean -> val end = System.currentTimeMillis() + 15_000; while (!ok() && System.currentTimeMillis() < end) Thread.sleep(50); assertTrue(ok()) }
+        try {
+            for (n in listOf("Luna llena", "Marea baja", "Viento norte")) db.put("books", book(n, "title" to j(n), "author" to j("")))
+            val f = lumbre.app.ui.Fichas(app) { OpenLibrary(base) }; fail.set(true); f.add(listOf("Luna llena", "Marea baja", "Viento norte"), "autores"); wait { f.error != null && !f.busy }; assertEquals(3, f.left.size)
+            // otra vez, como tras cerrar la app: sigue con lo que faltaba. Uno se oculta antes: por ese no se pregunta
+            fail.set(false); asked.clear(); app.lib.update("Marea baja", "priv" to j(true)); val g = lumbre.app.ui.Fichas(app) { OpenLibrary(base) }; assertEquals(3, g.left.size); g.go(); wait { g.left.isEmpty() && !g.busy }
+            assertEquals(listOf("Luna llena" to "Ana Soler", "Viento norte" to "Ana Soler"), g.found.map { it.book to it.now }); assertTrue(asked.none { "Marea" in it }); assertEquals("", db.get("books", "Luna llena")!!.str("author"))
+            assertEquals(2, lumbre.app.ui.Fichas(app).found.size); g.drop(g.found); assertEquals(0, lumbre.app.ui.Fichas(app).found.size)
+        } finally { web.close(); for (b in db.items()) db.tombstone("books", b.id) }
+    }
+    @Config(sdk = [28], application = Lumbre::class) @Test fun `la cola se guarda y no repite`() {
+        val app = ApplicationProvider.getApplicationContext<Lumbre>(); val c = app.manga.cola; val m = JsonObject(mapOf("id" to j("9:/q"), "source" to j("9"), "url" to j("/q"), "title" to j("Cola"), "chapters" to JSON.parseToJsonElement("[{\"url\":\"/1\",\"name\":\"Uno\"},{\"url\":\"/2\",\"name\":\"Dos\"}]")))
+        // sin motor ni conexión no se baja nada, pero tampoco se pierde
+        assertEquals(2, c.add(m, m.objs("chapters"))); assertEquals(1, c.add(m, m.objs("chapters").take(1))); assertEquals(2, c.list.size); c.pause(); assertEquals(2, Cola(app, app.manga).list.size); assertEquals("En pausa", Cola(app, app.manga).paused)
+        c.drop(setOf("9:/q#/1")); assertEquals(listOf("Dos"), c.list.map { it.name }); c.clear(); assertEquals(0, Cola(app, app.manga).list.size); assertNull(c.paused)
+    }
     @Test fun `marcar varios`() {
         val e = lumbre.app.ui.Eleccion(); e.all = listOf(listOf("a"), listOf("b", "c"), listOf("d"), listOf("e")); e.hold(e.all[0]); assertEquals(setOf("a"), e.ids.toSet())
         e.toggle(e.all[1]); assertEquals(3, e.size); assertTrue(e.has(e.all[1])); e.toggle(e.all[1]); assertEquals(setOf("a"), e.ids.toSet())

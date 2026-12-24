@@ -66,6 +66,8 @@ class EnFuente(s: Estado, val source: Rec, var mode: String = "popular", query: 
 class EnTodas(val query0: String, val from: Rec? = null) : Pantalla(if (from != null) "Cambiar de fuente" else "Todas las fuentes") {
     val rows = mutableStateListOf<Pair<Rec, List<Rec>>>(); var total by mutableStateOf(-1); var done by mutableStateOf(0); val bad = mutableStateListOf<String>(); var error by mutableStateOf<String?>(null); var job: Job? = null
 }
+/** La cola de descargas. */
+class EnCola : Pantalla("Descargas")
 class EnManga(val first: Rec) : Pantalla(first.str("title") ?: "") { var m by mutableStateOf(first); var loaded by mutableStateOf(false); var error by mutableStateOf<String?>(null); var asked = false }
 
 /** Algo que se pide una vez y se conserva. */
@@ -81,7 +83,7 @@ class Exts(val repos: List<Rec>, val items: List<Rec>, /** Las que tiene Mihon e
 /** Fuentes y extensiones ya cargadas. */
 class Motores(s: Estado) {
     private var refresh = true
-    val sources = Load(s) { s.source("sources").jsonArray.map { it.jsonObject } }
+    val sources = Load(s) { s.source("sources").jsonArray.map { it.jsonObject }.also { l -> s.io { s.saveLangs(l) } } }
     val exts: Load<Exts> = Load(s) { val all = refresh; try { val repos = s.source("repos").jsonArray.map { it.jsonObject }; val l = s.io { s.manga.extensions(refresh && repos.isNotEmpty()) }; Exts(repos, l, s.source("others").jsonArray.map { it.jsonObject }).also { refresh = false } } finally { if (all && (sources.value != null || sources.error != null)) sources.again() } }
     /** Al volver a mirar: lo que Mihon haya instalado o quitado mientras tanto, sin preguntar a ningún repositorio. */
     suspend fun look(s: Estado) { val d = exts.value ?: return exts.ask(); val o = runCatching { s.source("others").jsonArray.map { it.jsonObject } }.getOrNull() ?: return; if (o != d.others && exts.value === d) exts.put(Exts(d.repos, d.items, o)) }
@@ -104,11 +106,10 @@ fun MangaView(s: Estado) {
     BackHandler(top != null) { s.trail.removeAt(s.trail.lastIndex) }
     LaunchedEffect(Unit) { delay(1500); runCatching { s.io { s.manga.dailyExtensions() } } } // por si nadie busca capítulos solos
     Column(Modifier.fillMaxSize()) {
-        s.manga.step?.let { Row(Modifier.fillMaxWidth().background(pal.card).padding(16.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Small(it, Modifier.weight(1f), lines = 1); if (s.manga.stoppable) TextButton({ s.manga.stop() }) { Text("Cancelar") } } }
         if (top == null) PrimaryScrollableTabRow(TABS.indexOfFirst { it.first == s.tab }, containerColor = pal.card, edgePadding = 0.dp) { for ((id, n) in TABS) Tab(s.tab == id, { s.tab = id; s.query = null }, text = { val c = s.manga.extNews.count; Text(if (id == "extensions" && c > 0) "$n ($c)" else n) }) }
         keep.SaveableStateProvider(top?.key ?: s.tab) {
             when (top) {
-                is EnFuente -> SourceScreen(s, top); is EnTodas -> GlobalScreen(s, top); is EnComparar -> CompareScreen(s, top); is EnParejas -> PairScreen(s, top); is EnVarios -> ManyScreen(s, top); is EnManga -> MangaScreen(s, top)
+                is EnFuente -> SourceScreen(s, top); is EnTodas -> GlobalScreen(s, top); is EnComparar -> CompareScreen(s, top); is EnParejas -> PairScreen(s, top); is EnVarios -> ManyScreen(s, top); is EnCola -> QueueScreen(s); is EnManga -> MangaScreen(s, top)
                 null -> when (s.tab) { "list" -> ListTab(s); "here" -> HereTab(s); "news" -> NewsTab(s); "next" -> NextTab(s); "sources" -> SourcesTab(s); else -> ExtensionsTab(s) }
             }
         }
@@ -142,66 +143,30 @@ private fun Cell(s: Estado, m: Rec, extra: String?, saved: Boolean, modifier: Mo
 fun mangas(s: Estado): List<Rec>? { val v by s.db.mangas.collectAsState(); s.prefs.version.intValue; return produceState<List<Rec>?>(null, v, s.app.hiddenOpen) { value = withContext(Dispatchers.IO) { s.db.summaries().filter(s.manga::shown) } }.value }
 fun Estado.openManga(m: Rec) { trail += EnManga(if (m.id.isEmpty()) m.with("id" to j(mangaId(m.str("source")!!, m.str("url")!!))) else m) }
 private fun LazyGridScope.wide(content: @Composable () -> Unit) = item(span = { GridItemSpan(maxLineSpan) }) { content() }
-@Composable private fun Grid(label: (Int) -> String? = { null }, content: LazyGridScope.() -> Unit) = QuickGrid(label) { st -> LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(14.dp, 6.dp, 14.dp, bottom().calculateBottomPadding()), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content) }
+@Composable private fun Grid(s: Estado, label: (Int) -> String? = { null }, content: LazyGridScope.() -> Unit) = QuickGrid(label) { st -> LazyVerticalGrid(gridOf(columns(s, "mangaCols"), 104.dp), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(14.dp, 6.dp, 14.dp, bottom().calculateBottomPadding()), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content) }
 
 // ---- Leer y descargar ----
 
 fun Estado.readChapter(from: Rec, ch: Rec) = task {
     val (m, c) = io { manga.here.redirect(from, ch) }
+    if (app.incognito) return@task peek(m, c)
     val full = io { manga.lista.live(m.id) ?: manga.lista.follow(m) } // sin seguirlo no habría dónde apuntar lo leído ni cuál es el siguiente
     // si ya está aquí se abre su archivo; si no, se lee de la web página a página
     val id = try { io { manga.ready(full, c) ?: manga.online(full, c).id } } catch (e: CancellationException) { throw e } catch (e: Exception) { throw Exception("No se pudo abrir el capítulo: ${e.message}", e) }
     // uno ya terminado empieza por el principio, no por su última página
     open(id, if ((io { db.get("books", id) }?.num("progress") ?: 0.0) >= .999) cfiOf(0) else null)
 }
+/** Leer sin dejar rastro: ni se sigue el manga ni se guarda la ficha del capítulo. */
+private suspend fun Estado.peek(m: Rec, c: Rec) {
+    val full = io { manga.lista.live(m.id) } ?: m; val id = try { io { manga.ready(full, c) ?: manga.opened(full, c)?.id } } catch (e: CancellationException) { throw e } catch (e: Exception) { throw Exception("No se pudo abrir el capítulo: ${e.message}", e) }
+    val b = if (id == null) manga.loose(full, c) else null; open(id ?: b!!.id, if (id != null && (io { db.get("books", id) }?.num("progress") ?: 0.0) >= .999) cfiOf(0) else null, full, b)
+}
 /** Al pasar de la última página de un capítulo, sigue con el siguiente. */
 suspend fun Estado.nextChapter(b: Rec): Boolean {
-    val m = b.str("manga")?.let { io { manga.lista.live(it) } } ?: return false; val url = b.str("chapter")!!
-    io { manga.lista.markRead(m.id, listOf(url), true) }; manga.aniSync(4000)
+    val m = b.str("manga")?.let { io { manga.lista.live(it) } ?: reading?.manga?.takeIf { x -> x.id == it } } ?: return false; val url = b.str("chapter")!!
+    if (!app.incognito) { io { manga.lista.markRead(m.id, listOf(url), true) }; manga.aniSync(4000) }
     val c = manga.next(m, url); if (c == null) { toast("Has llegado al último capítulo"); return true }
     readChapter(m, c).join(); return true
-}
-
-// ---- Mi lista ----
-
-/** El orden de fábrica no se mueve al leer: lo que hay de nuevo ya lo dice cada carátula y lo reúne «Actualizaciones». */
-private val ORDERS = listOf("title" to "Título", "fresh" to "Con capítulos nuevos primero", "read" to "Última lectura", "added" to "Añadidos hace menos")
-fun Estado.mangaOrder() = menu("Ordenar mi lista", ORDERS.map { (id, n) -> Option("sort", n, (prefs.localStr("mangaSort") ?: "title") == id) { prefs.saveLocal("mangaSort" to j(id)) } })
-/** `opened`: cuándo se leyó cada uno por última vez. */
-fun sortMangas(l: List<Rec>, how: String, opened: Map<String, Long> = emptyMap()): List<Rec> {
-    val name = compareBy<Rec, String>(BY_NAME) { it.str("title") ?: "" }
-    return l.sortedWith(when (how) { "fresh" -> compareByDescending<Rec> { it.long("fresh") > 0 }.then(name); "read" -> compareByDescending<Rec> { opened[it.id] ?: 0L }.then(name); "added" -> compareByDescending<Rec> { it.long("added") }.then(name); else -> name })
-}
-
-private const val NONE = "\n" // «sin categoría»; ningún nombre puede llevar un salto de línea
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ListTab(s: Estado) {
-    val all = mangas(s) ?: return; val mg = s.manga; val q = fold(s.query ?: ""); val hidden = s.prefs.of("manga").strs("hidden")
-    val names = mg.cats(all).filter { s.app.hiddenOpen || it !in hidden }; val hasCats = names.isNotEmpty() || hidden.isNotEmpty(); val loose = all.count { it.strs("cats").isEmpty() }
-    val cat = s.prefs.localStr("mangaCat")?.takeIf { it in names || it == NONE && names.isNotEmpty() && loose > 0 }
-    if (all.isEmpty() && hidden.isEmpty()) return Empty("book", "Tu lista está vacía", "Busca un manga en Fuentes y pulsa «Seguir». Si aún no tienes ninguna fuente, empieza por Extensiones.") { Main("Ir a Extensiones") { s.tab = "extensions" }; Line("Traer mi copia de Mihon o Kotatsu") { s.pickMihon() } }
-    // al buscar por título se mira en toda la lista; las ocultas nunca salen en «Todos»
-    val how = s.prefs.localStr("mangaSort") ?: "title"; val opened = remember(s.items, how) { if (how != "read") emptyMap() else HashMap<String, Long>().apply { for (b in s.items.orEmpty()) b.manga?.let { this[it] = maxOf(this[it] ?: 0L, b.opened) } } }
-    val list = remember(all, q, cat, hidden, how, opened) { all.filter { m -> q in fold(m.str("title") ?: "") && (q.isNotEmpty() || when (cat) { null -> !mg.isHidden(m); NONE -> m.strs("cats").isEmpty(); else -> cat in m.strs("cats") }) }.let { sortMangas(it, how, opened) } }
-    val pick = { id: String? -> s.prefs.saveLocal("mangaCat" to (if (id == null) JsonNull else j(id))) }
-    val each = remember(list) { list.map { listOf(it.id) } }; SideEffect { s.picked.all = each }
-    Grid({ i -> list.getOrNull(i - 1)?.let { when { how == "read" -> (opened[it.id] ?: 0L).let { t -> if (t > 0) monthOf(t) else "Sin abrir" }; how == "added" -> monthOf(it.long("added")); how == "fresh" && it.long("fresh") > 0 -> "Con novedades"; else -> letterOf(it.str("title") ?: "") } } }) {
-        wide { Column {
-            Chips { Chip("Buscar capítulos nuevos", icon = "sync") { mg.refreshAll() }; Chip("Avisos") { s.autoSheet() }; Chip("AniList") { s.aniSheet() }; Chip("Copia de Mihon o Kotatsu") { s.pickMihon() }; Chip("Cambiar de fuente") { s.trail += EnVarios() }; if (!hasCats) Chip("Categorías") { s.catsSheet() } }
-            if (hasCats && q.isEmpty()) Chips {
-                Chip("Todos (${all.count { !mg.isHidden(it) }})", cat == null) { pick(null) }
-                for (n in names) Chip("$n (${all.count { n in it.strs("cats") }})", cat == n, if (n in hidden) "lock" else null) { pick(n) }
-                if (loose > 0 && names.isNotEmpty()) Chip("Sin categoría ($loose)", cat == NONE) { pick(NONE) }
-                if (hidden.isNotEmpty()) Chip(if (s.app.hiddenOpen) "Cerrar ocultas" else "Ocultas", icon = "lock") { if (s.app.hiddenOpen) s.closeHidden() else s.task { if (s.unlock()) pick(hidden.first()) } }
-                if (hidden.isNotEmpty() && s.app.hiddenOpen) Chip(if (mg.hasPin) "PIN" else "Poner PIN") { s.pinMenu() }
-                Chip("Organizar") { s.catsSheet() }
-            }
-            if (list.isEmpty()) Text(if (q.isNotEmpty()) "Sin resultados" else if (cat != null) "Esta categoría está vacía. Añade mangas desde «Organizar» o desde la ficha de cada uno." else "Todos tus mangas están en categorías ocultas.", Modifier.padding(18.dp, 40.dp), pal.mut)
-            if (list.isEmpty() && q.isNotEmpty() && hidden.isNotEmpty() && !s.app.hiddenOpen) Line("Mirar también en las ocultas", Modifier.padding(horizontal = 18.dp)) { s.task { s.unlock() } }
-        } }
-        items(list, { it.id }) { m -> Cell(s, m, m.long("fresh").toInt().let { if (it > 0) few(it, "nuevo", "nuevos") else (if (mg.isHidden(m)) "Oculto · " else "") + (m.str("sourceName") ?: "") }, true, pick = m.id) { s.openManga(m) } }
-    }
 }
 
 // ---- En este dispositivo ----
@@ -220,7 +185,7 @@ private fun HereTab(s: Estado) {
     val off by produceState<Set<String>?>(null, l, v, s.prefs.version.intValue, s.app.hiddenOpen) { value = withContext(Dispatchers.IO) { s.manga.hiddenSeries() } }; val no = off ?: return
     val list = remember(l, q, no) { l.filter { q in fold(it.title) && it.url !in no } }
     val each = remember(list) { list.map { listOf(it.url) } }; SideEffect { s.picked.all = each }
-    Grid({ i -> list.getOrNull(i - 1)?.let { letterOf(it.title) } }) {
+    Grid(s, { i -> list.getOrNull(i - 1)?.let { letterOf(it.title) } }) {
         wide { Column { Chips { Chip("Volver a buscar", icon = "sync") { again() }; if (list.isNotEmpty()) Chip("Ocultar series", icon = "lock") { s.hideSheet(l.filter { it.url !in no }) } }; Small("Se leen donde están: Lumbre no los copia ni los borra. Lo que leas aquí no se marca en la otra app.", Modifier.padding(6.dp, 4.dp)); if (l.none { it.app == "Kotatsu" }) Small("¿Falta lo de Kotatsu? $KOTATSU_HIDDEN", Modifier.padding(6.dp, 4.dp)) } }
         items(list, { it.url }) { x -> val p = by[x.url]; Cell(s, remember(x) { x.card() }, "${if (p == null) x.app else if (p.sure) "En tu lista" else "¿Está en tu lista?"} · ${few(x.chapters.size, "capítulo", "capítulos")}", false, pick = x.url) { s.openManga(if (p?.sure == true) p.manga else x.card()) } }
     }
@@ -234,7 +199,7 @@ private const val KOTATSU_HIDDEN = "Lo guarda en una carpeta privada que Android
 class Nuevo(val m: Rec, val c: Rec, val book: String?, val here: Boolean, val read: Boolean, val progress: Float) { val key = "${m.id}#${c.str("url")}"; val url get() = c.str("url")!! }
 /** Los mangas de unos cuantos, enteros, con sus capítulos en orden de lectura. */
 suspend fun Estado.whole(l: List<Nuevo>): List<Pair<Rec, List<Rec>>> = io { l.groupBy { it.m.id }.mapNotNull { (id, x) -> manga.lista.live(id)?.let { m -> val u = x.mapTo(HashSet()) { it.url }; m to inOrder(m).filter { it.str("url") in u } } } }
-fun Estado.fetchNews(l: List<Nuevo>) = task { for ((m, c) in whole(l)) manga.download(m, c) }
+fun Estado.fetchNews(l: List<Nuevo>) = task { askTasks(); for ((m, c) in whole(l)) manga.download(m, c) }
 /** Lo que ha ido saliendo, por días, como «Actualizaciones» de Mihon: carátula, punto en lo que falta por leer y por dónde se iba. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -251,8 +216,8 @@ private fun NewsTab(s: Estado) {
     var turning by remember { mutableStateOf(false) }; if (turning) LaunchedEffect(Unit) { delay(1000); turning = false } // la búsqueda dura más: por dónde va lo dice la franja de arriba
     PullToRefreshBox(turning, { turning = true; s.manga.refreshAll() }, Modifier.fillMaxSize()) { Quick({ i -> rows.getOrNull(i - 1)?.let { up(dayName(if (it is Nuevo) startOf(it.c.long("t")) else it as Long)) } }) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) {
         item { Column {
-            Chips { Chip("Buscar capítulos nuevos", icon = "sync") { s.manga.refreshAll() }; Chip("Sin leer", unread) { s.prefs.saveLocal("newsUnread" to j(!unread)) }; Chip("Descargados", saved) { s.prefs.saveLocal("newsHere" to j(!saved)) }; if (left.isNotEmpty()) Chip("Descargar los que faltan (${left.size})", icon = "save") { s.fetchNews(left) }; Chip("Avisos") { s.autoSheet() } }
-            val last = remember(all, s.manga.step) { s.manga.lastSearch() }; if (last > 0) Small("Última búsqueda: ${ago(last)}", Modifier.padding(18.dp, 4.dp))
+            Chips { Chip("Buscar capítulos nuevos", icon = "sync") { s.manga.refreshAll() }; Chip("Sin leer", unread) { s.prefs.saveLocal("newsUnread" to j(!unread)) }; Chip("Descargados", saved) { s.prefs.saveLocal("newsHere" to j(!saved)) }; if (left.isNotEmpty()) Chip("Descargar los que faltan (${left.size})", icon = "save") { s.fetchNews(left) }; if (s.manga.cola.list.isNotEmpty()) Chip("Cola (${s.manga.cola.list.size})", icon = "list") { s.trail += EnCola() }; Chip("Avisos") { s.autoSheet() } }
+            val last = remember(all, s.app.tareas.of("capitulos")) { s.manga.lastSearch() }; if (last > 0) Small("Última búsqueda: ${ago(last)}", Modifier.padding(18.dp, 4.dp))
             if (list.isEmpty()) Text(if (q.isNotEmpty() || unread || saved) "Nada coincide con lo que has elegido." else "Nada nuevo por ahora. Aquí aparecerán los capítulos que vayan saliendo de los mangas que sigues.", Modifier.padding(24.dp, 60.dp), pal.mut)
         } }
         items(rows, { if (it is Nuevo) it.key else "$it" }, { it is Nuevo }) { x -> if (x is Nuevo) NewsRow(s, x) else Group(up(dayName(x as Long))) }
@@ -316,7 +281,7 @@ private fun SourceScreen(s: Estado, p: EnFuente) {
     LaunchedEffect(p) { if (p.items.isEmpty() && p.error == null) p.load() }
     val used = changes(p.filters.orEmpty()).size; val back = { if (p.query.isNotEmpty() || changes(p.filters.orEmpty()).isNotEmpty()) "search" else "popular" }
     val saved = mangas(s); val mine = remember(saved) { saved.orEmpty().mapTo(HashSet()) { it.id } }; SideEffect { s.picked.all = p.items.map { listOf(it.str("url") ?: "") } }
-    Grid {
+    Grid(s) {
         wide { Column {
             Finder("Buscar en ${p.title}", p.query) { p.query = it; p.again(back()) }
             Chips {

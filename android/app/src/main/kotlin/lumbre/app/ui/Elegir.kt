@@ -123,8 +123,19 @@ private fun BookActions(s: Estado, trash: Boolean) {
         val on = l.all { if (k == "fav") it.fav else if (k == "todo") it.todo else it.done }; Chip(name, on, icon) { done(); s.task { s.setAll(l, k, !on, if (k == "todo") "done" else if (k == "done") "todo" else null) } }
     }
     val paper = own.filter { !isComic(it.format) }; if (paper.isNotEmpty()) { val doc = paper.all { it.doc }; Chip(if (doc) "Pasar a Libros" else "Pasar a Documentos", icon = if (doc) "books" else "note") { done(); s.task { s.io { s.db.batch { for (b in paper) s.lib.update(b.id, "kind" to j(if (doc) "book" else "doc")) } }; s.toast(if (doc) "Están en Libros" else "Están en Documentos") } } }
+    val off = l.filter { it.id in s.veiled }; if (off.size < l.size) Chip("Ocultar", icon = "lock") { done(); s.hideBooks(l) }; if (off.isNotEmpty()) Chip("Dejar de ocultar", icon = "lock") { done(); s.showBooks(off) }
     Chip("Papelera", icon = "trash") { done(); s.task { s.setAll(l, "trash", true); s.undo("A la papelera: $n") { s.db.batch { for (b in l) s.lib.update(b.id, "trash" to j(false)) } } } }
 }
+/** Un capítulo se oculta con su manga; un libro o un documento, él solo. */
+fun Estado.hideBooks(l: List<Item>) = task {
+    val back = io { db.batch {
+        val by = l.groupBy { b -> b.manga?.takeIf { manga.lista.live(it) != null } }; val own = by[null].orEmpty().filter { !it.priv }
+        for (b in own) lib.update(b.id, "priv" to j(true)); val off = manga.hide(by.keys.filterNotNull())
+        ; { db.batch { for (b in own) lib.update(b.id, "priv" to j(false)); off.forEach(manga::unhide) } }
+    } }
+    val books = l.any { it.manga == null }; offerPin(); undo(if (books) "${if (l.size == 1) "Oculto. Está" else "Ocultos. Están"} en «Ocultos», en el menú. El archivo sigue donde estaba: otras apps lo ven." else HIDDEN, back)
+}
+fun Estado.showBooks(l: List<Item>) = task { io { db.batch { for (b in l) if (b.priv) lib.update(b.id, "priv" to j(false)); l.mapNotNull { it.manga }.distinct().forEach(manga::unhide) } }; toast(if (l.size == 1) "Ya se ve en tu biblioteca" else "Ya se ven en tu biblioteca") }
 private suspend fun Estado.setAll(l: List<Item>, key: String, on: Boolean, off: String? = null) = io { db.batch { for (b in l) if (off != null && on) lib.update(b.id, key to j(on), off to j(false)) else lib.update(b.id, key to j(on)) } }
 
 private fun Estado.authorOf(l: List<Item>) = task {

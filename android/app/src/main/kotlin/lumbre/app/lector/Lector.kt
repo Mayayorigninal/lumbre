@@ -19,7 +19,7 @@ import java.util.UUID
 private val WEB_META = setOf("djvu", "chm", "doc", "txt", "md")
 
 /** Un libro abierto: qué se ve, sus citas y su posición. El motor (Motor.kt) dibuja y avisa aquí; LectorUi.kt pone las barras. */
-class Lector(val s: Estado, val activity: Activity, val book: Rec, file: File?, val startAt: String?, /** Un capítulo que se lee de su web. */ online: Enlinea? = null) {
+class Lector(val s: Estado, val activity: Activity, val book: Rec, file: File?, val startAt: String?, /** Un capítulo que se lee de su web. */ online: Enlinea? = null, /** No está en la base: se lee sin dejar rastro. */ val loose: Boolean = false) {
     val format = book.str("format") ?: ""
     var loading by mutableStateOf(true); private set
     var error by mutableStateOf<String?>(null); private set
@@ -54,7 +54,10 @@ class Lector(val s: Estado, val activity: Activity, val book: Rec, file: File?, 
         error = if (broken) "El archivo está dañado o incompleto. Prueba a descargarlo o copiarlo otra vez." else text; loading = false
     }
     private var saving: Job? = null
-    fun moved(x: Loc) { loc = x; sel = null; saving?.cancel(); saving = s.scope.launch { delay(800); persist() } }
+    // tiempo de lectura: entre un paso de página y el siguiente cuentan tres minutos como mucho, por si se quedó abierto sin nadie delante
+    private var beat = android.os.SystemClock.elapsedRealtime(); private var time = 0L
+    fun tick(on: Boolean = true) { val n = android.os.SystemClock.elapsedRealtime(); if (beat > 0) time += (n - beat).coerceAtMost(3 * 60_000); beat = if (on) n else 0 }
+    fun moved(x: Loc) { tick(); loc = x; sel = null; saving?.cancel(); saving = s.scope.launch { delay(800); persist() } }
     fun tap(x: Float, y: Float) {
         if (sel != null) { motor.clearSelection(); sel = null; return }
         if (ui) { ui = false; return }
@@ -82,16 +85,17 @@ class Lector(val s: Estado, val activity: Activity, val book: Rec, file: File?, 
     // ---- Posición, señaladores y citas ----
 
     /** Se guarda aunque se esté cerrando. */
-    suspend fun persist() { val l = loc ?: return; withContext(NonCancellable + Dispatchers.IO) {
+    suspend fun persist() { val l = loc ?: return; if (s.app.incognito || loose) { time = 0; return }; val ms = time; time = 0; withContext(NonCancellable + Dispatchers.IO) {
         // si se descargó mientras se leía de la web, ahora es otro libro
         val id = if (book.yes("online") && s.db.get("books", book.id)?.deleted != false) book.str("manga")?.let { s.manga.here(it, book.str("chapter") ?: "") } ?: book.id else book.id
-        s.lib.savePosition(id, l.cfi, if (motor.fixed && l.last) 1.0 else l.fraction)
+        s.lib.savePosition(id, l.cfi, if (motor.fixed && l.last) 1.0 else l.fraction); if (ms > 0) s.db.addTime(id, book.str("manga"), ms, startOf(System.currentTimeMillis()))
     } }
     /** Cambia el sentido de lectura, para este libro o para todo su manga. */
     fun direct(d: String) { (motor as? MotorFijo)?.direct(d); s.task { s.io { s.manga.direct(book, d) } } }
     fun setNotes(l: List<Rec>) { if (l == anns) return; anns = l; if (!loading) motor.anns() }
     fun markHere(): Rec? { val l = loc ?: return null; return anns.firstOrNull { a -> a.str("type") == "mark" && (a.str("cfi") == l.cfi || !motor.fixed && a.long("index").toInt() == l.index && l.end != null && (a.num("fraction") ?: -1.0).let { it >= l.fraction - 1e-6 && it < l.end - 1e-6 }) } }
-    fun toggleMark() { val l = loc ?: return; val old = markHere(); s.task {
+    fun lost() = loose.also { if (it) s.toast("En modo incógnito, este capítulo no guarda señaladores ni citas") }
+    fun toggleMark() { val l = loc ?: return; if (lost()) return; val old = markHere(); s.task {
         s.io { if (old != null) s.db.tombstone("annotations", old.id) else s.db.put("annotations", JsonObject(mapOf("id" to j(UUID.randomUUID().toString()), "book" to j(book.id), "type" to j("mark"), "cfi" to j(l.cfi), "index" to j(l.index), "fraction" to j(l.fraction),
             "created" to j(System.currentTimeMillis()), "chapter" to j(l.chapter.ifEmpty { if (motor.fixed) "Página ${l.index + 1}" else "" }), "text" to j(l.text)) + (l.end?.let { mapOf("end" to j(it)) } ?: emptyMap()))) }
         s.toast(if (old != null) "Señalador quitado" else "Señalador añadido")
