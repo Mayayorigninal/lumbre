@@ -1174,6 +1174,10 @@ def choose(seed):
     ok(see('Abrir', 5, True) and not see('Otra historia', 1), 'y para volver a entrar pide el PIN', seen()); sh("input text '9999'"); time.sleep(1); tap('Abrir', exact=True); ok(see('no es el PIN', 5) and not see('Otra historia', 1), 'uno equivocado no abre', seen())
     sh('input keyevent 123; for i in 1 2 3 4; do input keyevent 67; done'); sh("input text '1234'"); time.sleep(1); tap('Abrir', exact=True); ok(see('Otra historia', 5), 'y el bueno, sí', seen())
     chip('Cerrar ocultas')
+    was = pid()
+    for how in ('Última lectura', 'Con capítulos nuevos primero', 'Añadidos hace menos', 'Título'):
+        tap('Ordenar la lista', exact=True); tap(how, exact=True)
+    ok(pid() == was and see('La espada de papel', 5, True), 'la lista se ordena de las cuatro formas', seen())
     # actualizaciones: lo que va saliendo, por días
     urllib.request.urlopen('http://127.0.0.1:8099/nuevo').read(); tab('Actualizaciones'); tap('Buscar capítulos nuevos', exact=True)
     ok(see('Capítulo 4', 30), 'el capítulo nuevo sale en Actualizaciones', seen()); time.sleep(5); shot('139a-actualizaciones'); ok(see('Última búsqueda', 3) and see('Sin leer', 2, True), 'dice cuándo se buscó y qué falta por leer', seen())
