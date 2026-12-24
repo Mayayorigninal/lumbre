@@ -1130,15 +1130,16 @@ def choose(seed):
     hold = lambda name: (lambda at: (sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'), time.sleep(1.2)))(see(name, 15))
     mangas = lambda: {m['title']: m for m in rec('mangas')}
     adb('reverse', 'tcp:8099', 'tcp:8099')
+    hidden = lambda: next((r['value'].get('hidden') or [] for r in rec('prefs') if r['id'] == 'manga'), [])
     section('Manga'); at = see('La espada de papel', 20); tap('La espada de papel'); see('Capítulo 3', 40); hide = see('Ocultar', 10, True); shot('130-ficha'); back(); time.sleep(1)
     # mantener pulsado, ver que no pasa nada y volver a tocar: el segundo toque caía en «Ocultar», ya en la ficha
     sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900; sleep .6; input tap {hide[0]} {hide[1]}'); time.sleep(2); shot('131-mantener')
-    ok(not mangas()['La espada de papel'].get('cats'), 'mantener pulsado y volver a tocar no oculta el manga', (mangas()['La espada de papel'].get('cats'), seen()))
+    ok(not set(mangas()['La espada de papel'].get('cats') or []) & set(hidden()), 'mantener pulsado y volver a tocar no oculta el manga', (mangas()['La espada de papel'].get('cats'), seen()))
     for _ in range(3):
         if see('Menú', 2, True) and not see('seleccionado', 1): break
         back()
     sh(f'input tap {at[0]} {at[1]}; sleep .5; input tap {hide[0]} {hide[1]}'); time.sleep(2); shot('132-dos-toques')
-    ok(not mangas()['La espada de papel'].get('cats'), 'ni tampoco dos toques seguidos', (mangas()['La espada de papel'].get('cats'), seen()))
+    ok(not set(mangas()['La espada de papel'].get('cats') or []) & set(hidden()), 'ni tampoco dos toques seguidos', (mangas()['La espada de papel'].get('cats'), seen()))
     if see('Cancelar', 2, True): tap('Cancelar', exact=True)
     for _ in range(3):
         if see('Menú', 2, True): break
@@ -1153,9 +1154,9 @@ def choose(seed):
     tap('Cerrar', exact=True)
     if not see('seleccionado', 2): hold('Otra historia'); tap('Otros casos')
     # ocultar, deshacer, y encontrar lo oculto
-    pick_chip('Ocultar'); ok(see('Deshacer', 5), 'al ocultar se puede deshacer', seen()); shot('136-ocultos'); ok(not see('Otra historia', 1), 'y dejan de verse', seen()); tap('Deshacer', exact=True); time.sleep(2)
+    pick_chip('Ocultar'); ok(see('Deshacer', 5), 'al ocultar se puede deshacer'); tap('Deshacer', exact=True); time.sleep(2)  # el aviso dura diez segundos: nada en medio
     ok(see('Otra historia', 5) and mangas()['Otra historia']['cats'] == ['Pendientes'], 'deshacer los devuelve como estaban', {k: m.get('cats') for k, m in mangas().items()})
-    hold('Otra historia'); pick_chip('Ocultar'); time.sleep(6); tap('Buscar', exact=True); sh("input text 'historia'"); time.sleep(2); shot('137-buscar')
+    hold('Otra historia'); pick_chip('Ocultar'); time.sleep(1); shot('136-ocultos'); time.sleep(9); ok(not see('Otra historia', 1), 'y deja de verse', seen()); tap('Buscar', exact=True); sh("input text 'historia'"); time.sleep(2); shot('137-buscar')
     ok(see('Mirar también en las ocultas', 5), 'el buscador dice dónde puede estar', seen()); tap('Mirar también en las ocultas'); ok(see('Otra historia', 5), 'y lo encuentra', seen()); shot('138-encontrado')
     hold('Otra historia'); pick_chip('Dejar de ocultar'); time.sleep(2); ok(mangas()['Otra historia']['cats'] == ['Pendientes'], 'vuelve a la lista', mangas()['Otra historia']['cats']); back(); back()
     for _ in range(3):
@@ -1173,12 +1174,14 @@ def choose(seed):
     section('Series'); time.sleep(1); tap('Mi serie', exact=True); time.sleep(1); shot('141b-serie')
     in_order = lambda: [t for t, x, y in sorted(screen(), key=lambda e: (e[2], e[1])) if t in names]
     was = in_order(); a, b = see(was[0], 5, True), see(was[1], 5, True); ok(len(was) == 2, 'la serie enseña sus dos libros', seen())
-    sh(f'input draganddrop {a[0]} {a[1]} {b[0]} {b[1] + 120} 1500'); time.sleep(2); shot('141c-arrastrado')
-    ok(in_order() == was[::-1], 'se queda donde se suelta', (was, in_order())); pos = {n: by()[n].get('seriesPos') for n in names}; ok(all(pos.values()) and float(pos[was[1]]) < float(pos[was[0]]), 'y se guarda', pos)
-    ok(not see('seleccionado', 1) and see('Deshacer', 2), 'arrastrar no lo deja marcado, y se puede deshacer', seen()); tap('Deshacer', exact=True); time.sleep(2); ok(in_order() == was, 'deshacer devuelve el orden', in_order())
+    drop = lambda: sh(f'input draganddrop {a[0]} {a[1]} {b[0]} {b[1] + 120} 1500')
+    drop(); time.sleep(1); shot('141c-arrastrado'); tap('Deshacer', exact=True); time.sleep(2); ok(in_order() == was, 'arrastrar se puede deshacer', in_order())
+    drop(); time.sleep(2); ok(in_order() == was[::-1], 'un libro se queda donde se suelta', (was, in_order())); pos = {n: by()[n].get('seriesPos') for n in names}; ok(all(pos.values()) and float(pos[was[1]]) < float(pos[was[0]]), 'y se guarda', pos)
+    ok(not see('seleccionado', 1), 'sin quedar marcado', seen()); was = in_order()
     hold(was[0]); ok(see('1 seleccionado', 5) and in_order() == was, 'soltarlo sin moverlo lo marca', seen()); sh('input keyevent 4'); time.sleep(1); shot('141d-marcado')
     section('Series'); time.sleep(1); hold('Mi serie'); ok(see('2 seleccionados', 5), 'una serie entera se selecciona', seen()); shot('142-series'); pick_chip('Papelera'); time.sleep(1)
-    ok(all(by()[n].get('trash') for n in names), 'a la papelera juntos'); tap('Deshacer', exact=True); time.sleep(2); ok(not any(by()[n].get('trash') for n in names), 'y se deshace')
+    tap('Deshacer', exact=True); time.sleep(2); ok(not any(by()[n].get('trash') for n in names) and see('Mi serie', 3), 'la papelera se deshace')
+    hold('Mi serie'); pick_chip('Papelera'); time.sleep(1); ok(all(by()[n].get('trash') for n in names), 'a la papelera juntos'); section('Papelera'); hold(names[0]); tap(names[1], exact=True); pick_chip('Restaurar'); time.sleep(2); ok(not any(by()[n].get('trash') for n in names), 'y restaurados juntos'); section('Series'); time.sleep(1)
     hold('Mi serie'); sh('input keyevent 4'); time.sleep(1); ok(not see('seleccionado', 1) and see('Mi serie', 2), 'atrás quita la selección sin salir', seen())
 
 
