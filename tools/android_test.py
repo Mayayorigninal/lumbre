@@ -171,7 +171,7 @@ def main():
     ok(t, 'instala una extensión del repositorio', t)
     shot('9-extensiones')
     t = p.js("press('Fuentes');await until(()=>$('.group b')?.textContent==='Fuente de prueba');$('.group').click();await until(()=>$$('.mcell').length===1&&$('.mcell img')?.complete);press('Cargar más');await until(()=>$$('.mcell').length===2&&$$('.mcell img').length===2);return $$('.mcell .t').map(x=>x.textContent)")
-    ok(t == ['La espada de papel', 'Otra historia'], 'muestra los mangas de la fuente con portada', t)
+    ok(t == ['La espada de papel', 'Otra historia', 'Casos raros', 'Otros casos'], 'muestra los mangas de la fuente con portada', t)
     time.sleep(1); shot('10-fuente')
     r = p.js("""const {engine}=await import('/js/manga/engine.js');const e=await engine(),s=(await e.sources())[0],o={config:s.config};
         const f=await e.filters(s.id);o.tipos=f.map(x=>x.type);o.valores=[f[1].values,f[4].value,f[5].filters.length];
