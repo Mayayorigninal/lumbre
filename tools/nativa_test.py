@@ -901,8 +901,9 @@ def online(seed):
     wide('Partidas'); bars(); tap('Sentido'); tap('Tira vertical (webtoon)'); time.sleep(2.5); shot('74-tira')
     sh('input swipe 540 1700 540 500 600'); time.sleep(2); ok(pid(), 'en tira, las mitades van una debajo de otra'); shot('75-tira')
     bars(); tap('Sentido'); tap('De derecha a izquierda (manga)'); time.sleep(1); wide('Enteras')
-    sh('input tap 1030 60'); time.sleep(2); ok(len(rec('annotations', lambda r: r.get('type') == 'mark')) == 1, 'pone un señalador en un capítulo sin descargar', [t for t, *_ in screen()][:14]); shot('75-senalador'); back()
-    # descargar y cancelar
+    sh('input tap 1030 200'); time.sleep(2); ok(len(rec('annotations', lambda r: r.get('type') == 'mark')) == 1, 'pone un señalador en un capítulo sin descargar', [t for t, *_ in screen()][:14]); shot('75-senalador'); back()
+    # descargar y cancelar; sin las páginas ya leídas, que la harían terminar enseguida
+    sh(f'rm -rf {DATA}/cache/capitulos')
     go(); sh('input swipe 540 1500 540 1000 200'); at = see('Lento', 5, True); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('76-menu')
     was = files(); tap('Descargar', exact=True); ok(see('Cancelar', 10, True), 'enseña cuánto lleva la descarga', [t for t, *_ in screen()][:14]); shot('77-bajando'); tap('Cancelar', exact=True)
     ok(see('cancelada', 15) and files() == was, 'y se puede cancelar', files() - was)
