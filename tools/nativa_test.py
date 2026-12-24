@@ -858,7 +858,7 @@ def online(seed):
     back(); time.sleep(1)
     ok(files() == had, 'leer no descarga nada en la biblioteca', files() - had)
     # una página rota no impide leer las demás
-    CONTROL('falla', True)
+    CONTROL('falla', True); CONTROL('robot', True)  # desde ya: al acabar un capítulo, Lumbre pide la lista de páginas del siguiente
     def go():
         section('Manga'); tap('Mi lista'); tap('Casos raros'); time.sleep(2)
     go(); chapter('Falla una'); time.sleep(3); sh('input tap 80 1200')
@@ -869,7 +869,7 @@ def online(seed):
     if see('Reintentar', 2): tap('Reintentar'); time.sleep(4)  # al volver a la página ya lo intenta sola
     ok(not see('Reintentar', 2) and page() == 2, 'al reintentar, aparece', [t for t, *_ in screen()][:14]); shot('65-arreglada'); back()
     # la web pide demostrar que no eres un robot
-    CONTROL('robot', True); go(); chapter('Robot')
+    go(); chapter('Robot')
     ok(see('robot', 60), 'explica que la web bloquea', [t for t, *_ in screen()][:14]); shot('66-robot')
     CONTROL('robot', False); tap('Abrir la web'); time.sleep(3); shot('67-web'); tap('Volver a Lumbre')
     ok(until(lambda: page() == 1, 25), 'tras abrir la web, sigue solo', [t for t, *_ in screen()][:14]); back()
@@ -913,14 +913,14 @@ def usual(seed):
     """Los fallos de los que más se quejan en Mihon, Kotatsu y otros lectores."""
     seen = lambda: [t for t, *_ in screen()][:16]
     sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0'); adb('reverse', 'tcp:8099', 'tcp:8099')
-    tab('Fuentes'); tap('Fuente de prueba'); tap('Otros casos'); see('Cortada', 30, True); was = pid()
+    tab('Fuentes'); tap('Fuente de prueba'); tap('Otros casos'); see('Vacío', 30, True); was = pid()
     chapter('Vacío'); ok(see('ninguna página', 30), 'un capítulo sin páginas lo explica', seen()); shot('120-vacio')
     # Android cierra el proceso de la web cuando falta memoria
     if not TAB:  # hace falta ser root
-        tap('Abrir la web'); time.sleep(5); gone = sh("pkill -9 -f sandboxed_process; echo $?", check=False); time.sleep(3)
+        tap('Abrir la web'); time.sleep(5); gone = sh("pkill -9 -f [s]andboxed_process; echo $?", check=False); time.sleep(3)
         ok(pid() == was, f'si se cae la web, Lumbre sigue ({gone})', seen()); shot('121-web-caida')
     for _ in range(4):
-        if see('Cortada', 2, True): break
+        if see('Vacío', 2, True): break
         back()
     CONTROL('cortada', True); chapter('Cortada'); time.sleep(3); sh('input tap 80 1200'); ok(see('dañada', 20) and see('Reintentar', 2), 'una imagen que llega dañada lo dice', seen()); shot('122-danada')
     CONTROL('cortada', False); tap('Reintentar'); time.sleep(4); ok(not see('dañada', 2) and page() == 2, 'y se puede pedir otra vez', seen())
@@ -1046,7 +1046,11 @@ def records(seed):
     section('Series'); ok(see('una serie más', 15), 'propone la serie', seen()); shot('112-series'); tap('Ver', exact=True); time.sleep(1); shot('113-propuesta')
     ok(see('Discworld', 5) and not see('Fahrenheit', 1), 'solo la que lo es', seen()); tap('Guardar 1'); time.sleep(3)
     b = rec('books', lambda r: r.get('series') == 'Discworld'); ok(sorted(x['seriesPos'] for x in b) == ['1', '2'], 'y la guarda con sus números', b); shot('114-serie')
-    ok(not any('espada' in t for t in seen()), 'los mangas no salen en Series', seen()); section('Autores'); time.sleep(1); shot('115-autores'); ok(see('Terry Pratchett', 10), 'los autores se juntan', seen())
+    ok(not any('espada' in t for t in seen()), 'los mangas no salen en Series', seen()); section('Autores'); time.sleep(1); shot('115-autores')
+    for _ in range(12):  # la lista es larga
+        if see('Terry Pratchett', 1): break
+        sh('input swipe 500 1900 500 600 250'); time.sleep(.7)
+    ok(see('Terry Pratchett', 2), 'los autores se juntan', seen())
     # una página como carátula, y volver a la original
     open_file('comic.cbz'); time.sleep(4); sh('input tap 1000 1200'); time.sleep(2); i = rec('books', lambda r: r.get('name') == 'comic.cbz')[0]['id']
     cover = lambda: sh(f'md5sum {DATA}/files/portadas/{i}* 2>/dev/null || find {DATA}/files -name "{i}*" -path "*ortada*" -exec md5sum {{}} \\;', check=False)

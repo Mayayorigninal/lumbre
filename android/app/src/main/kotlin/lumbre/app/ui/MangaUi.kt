@@ -72,6 +72,7 @@ class Load<T : Any>(private val s: Estado, private val f: suspend () -> T) {
     var value by mutableStateOf<T?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     private var job: Job? = null
+    fun put(v: T) { value = v }
     fun ask() { if (value == null && error == null && job?.isActive != true) again() }
     fun again() { job?.cancel(); error = null; job = s.scope.launch { try { value = f() } catch (e: CancellationException) { throw e } catch (e: Exception) { value = null; error = e.message ?: "$e" } } }
 }
@@ -81,6 +82,8 @@ class Motores(s: Estado) {
     private var refresh = true
     val sources = Load(s) { s.source("sources").jsonArray.map { it.jsonObject } }
     val exts: Load<Exts> = Load(s) { val repos = s.source("repos").jsonArray.map { it.jsonObject }; val l = s.io { s.manga.extensions(refresh && repos.isNotEmpty()) }; Exts(repos, l, s.source("others").jsonArray.map { it.jsonObject }).also { refresh = false } }
+    /** Al volver a mirar: lo que Mihon haya instalado o quitado mientras tanto, sin preguntar a ningún repositorio. */
+    suspend fun look(s: Estado) { val d = exts.value ?: return exts.ask(); val o = runCatching { s.source("others").jsonArray.map { it.jsonObject } }.getOrNull() ?: return; if (o != d.others && exts.value === d) exts.put(Exts(d.repos, d.items, o)) }
     fun reload(all: Boolean = false) { if (all) refresh = true; exts.again(); sources.again() }
 }
 suspend fun Estado.source(method: String, vararg p: Pair<String, JsonElement>): JsonElement = io { manga.motor.call(method, JsonObject(p.toMap())) }
@@ -442,7 +445,7 @@ private fun MangaScreen(s: Estado, p: EnManga) {
 
 @Composable
 private fun ExtensionsTab(s: Estado) {
-    val l = s.motores.exts; LaunchedEffect(Unit) { l.ask() }; val q = fold(s.query ?: "")
+    val l = s.motores.exts; androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { val j = s.scope.launch { s.motores.look(s) }; onPauseOrDispose { j.cancel() } }; val q = fold(s.query ?: "")
     l.error?.let { return Failed(it, { Line("Ajustes de manga") { s.mangaSettings(emptyList()) } }) { l.again() } }; val d = l.value ?: return Waiting("Cargando extensiones…")
     s.prefs.version.intValue; val all = d.items.filter { q in fold(it.str("name") ?: "") }.sortedWith(compareBy(BY_NAME) { it.str("name") ?: "" })
     val fresh = all.filter { it.yes("installed") && it.yes("update") }; val bring = d.others.filter { !it.yes("installed") }
