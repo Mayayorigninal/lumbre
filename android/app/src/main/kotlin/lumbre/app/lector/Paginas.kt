@@ -127,7 +127,7 @@ abstract class Fotos : Paginas {
 /** CBZ se lee directo del archivo; RAR, 7z y TAR se extraen a la caché, porque ir página a página obligaría a descomprimirlo todo cada vez. */
 class Comic(c: Context, id: String, file: File, format: String) : Fotos() {
     private val zip = if (format == "cbz") ZipFile(file) else null
-    private val names: List<String>; private val dir = File(c.cacheDir, "comic/$id")
+    private val names: List<String>; private val dir = File(c.cacheDir, "comic/${lumbre.nucleo.safeName(id)}")
     init {
         if (zip != null) names = zip.entries().asSequence().filter { !it.isDirectory && isPicture(it.name) }.map { it.name }.toList().sortedWith(BY_NAME)
         else {

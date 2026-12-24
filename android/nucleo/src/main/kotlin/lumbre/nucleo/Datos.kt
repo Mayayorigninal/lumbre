@@ -33,6 +33,9 @@ fun j(v: Boolean): JsonElement = JsonPrimitive(v)
 fun j(v: Iterable<String>): JsonElement = JsonArray(v.map(::JsonPrimitive))
 
 fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+/** Un id como nombre de archivo. Vienen también de copias y de la nube: uno trucado («../databases/lumbre.db») no puede salir de su carpeta. */
+fun safeName(id: String) = if (id.isEmpty() || id == "." || id == ".." || id.any { it == '/' || it == '\\' || it == '\u0000' }) "_" + java.util.UUID.nameUUIDFromBytes(id.encodeToByteArray()) else id
+
 fun File.sha256(): String {
     val d = MessageDigest.getInstance("SHA-256"); val buf = ByteArray(1 shl 16)
     inputStream().use { i -> while (true) { val n = i.read(buf); if (n < 0) break; d.update(buf, 0, n) } }

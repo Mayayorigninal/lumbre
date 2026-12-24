@@ -17,6 +17,15 @@ class AjenosTest {
     private fun put(f: File, t: String = "x") { f.parentFile.mkdirs(); f.writeText(t) }
     private val index = """{"id":7,"title":"Luna","authors":["Ana","Eva"],"source":"MANGADEX","url":"/m/7","cover_entry":"00000000_00000000.jpg","app_id":"org.koitharu.kotatsu","chapters":{"11":{"number":1,"name":"Inicio","file":"0_Inicio.cbz","uploadDate":1000},"12":{"number":2,"name":"","file":"1.cbz","uploadDate":2000}}}"""
 
+    @Test fun `un id trucado no sale de su carpeta`() {
+        val d = File("/base/libros"); assertEquals("a1b2", safeName("a1b2")); assertEquals("manga-1", safeName("manga-1"))
+        for (id in listOf("", ".", "..", "../x", "a/b", "/etc", "..\\x", "a\u0000b")) assertEquals(d.canonicalFile, File(d, safeName(id)).canonicalFile.parentFile, id)
+    }
+    @Test fun `dos capitulos con las mismas paginas son dos archivos`() {
+        val d = createTempDirectory().toFile(); val pages = listOf(File(d, "1.jpg").apply { writeBytes(byteArrayOf(-1, -40, -1) + ByteArray(60) { it.toByte() }) }); fun pack(n: String, note: String?) = File(d, n).also { packPages(pages, it, note) }.sha256()
+        assertEquals(pack("a.cbz", null), pack("b.cbz", null)); assertTrue(pack("c.cbz", "m#1") != pack("d.cbz", "m#2")); assertTrue(pack("e.cbz", "m#1") == pack("f.cbz", "m#1"))
+        ZipFile(File(d, "c.cbz")).use { assertEquals(1, it.size()) }
+    }
     @Test fun `separa libros y mangas de otras apps`() {
         val r = createTempDirectory().toFile()
         try {

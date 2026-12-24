@@ -46,6 +46,14 @@ class BaseTest {
         val d = fs.makeDir(root, "Sub"); fails { fs.makeDir(root, "Sub") }; val m = fs.move(a, d); assertEquals("a", m.readText()); fails { fs.remove(d) }; fails { fs.move(d, d) }
         assertEquals("Otro nombre.epub", fs.rename(m, "Otro nombre").name); fs.remove(File(d, "Otro nombre.epub")); fs.remove(d); assertTrue(out.exists() && File(root, "b.epub").exists())
     }
+    @Test fun `una copia trucada no toca nada de fuera`() {
+        val root = Files.createTempDirectory("priv").toFile(); val b = Base(ApplicationProvider.getApplicationContext(), null, root); val mine = File(root, "secreto").apply { writeText("x") }
+        for (id in listOf("../secreto", "../../${root.name}/secreto")) {
+            importState(b, JsonObject(mapOf("books" to JsonArray(listOf(JsonObject(mapOf("id" to j(id), "del" to j(true), "u" to j(9))))))))
+            b.dropFile(id); b.dropCover(id); b.setCover(id, byteArrayOf(1)); assertNull(b.file(id)); assertEquals(1, b.cover(id)!!.length().toInt())
+        }
+        assertEquals("x", mine.readText())
+    }
     @Test fun `solo suelta su copia si el original es identico`() {
         val dir = Files.createTempDirectory("copia").toFile(); val db = Base(ApplicationProvider.getApplicationContext(), null, dir); val f = File(dir, "cap.cbz").apply { writeText("hola") }; val id = f.sha256()
         val own = { File(File(dir, "libros"), id) }

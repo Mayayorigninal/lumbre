@@ -81,25 +81,26 @@ class Base(context: Context, name: String? = "lumbre.db", private val root: File
     // ---- Archivos ----
 
     private fun dir(n: String) = File(root, n).apply { mkdirs() }
+    private fun spot(n: String, id: String) = File(dir(n), safeName(id))
     private fun names(n: String) = dir(n).list().orEmpty()
     override fun fileIds() = names("libros").toHashSet().apply { addAll(query("SELECT id FROM enlace") { it.getString(0) }) }
     /** Null si no está o si el original cambió en su carpeta. */
-    override fun file(id: String): File? = File(dir("libros"), id).takeIf { it.exists() }
+    override fun file(id: String): File? = spot("libros", id).takeIf { it.exists() }
         ?: query("SELECT path, size FROM enlace WHERE id = ?", id) { File(it.getString(0)) to it.getLong(1) }.firstOrNull()?.let { (f, n) -> f.takeIf { it.length() == n } }
     fun link(id: String, f: File, size: Long = f.length()) { writableDatabase.insertWithOnConflict("enlace", null, ContentValues().apply { put("id", id); put("path", f.path); put("size", size) }, SQLiteDatabase.CONFLICT_REPLACE) }
     override fun temp(): File = File.createTempFile("lumbre", null, dir("temporal"))
-    override fun adopt(id: String, tmp: File) { val to = File(dir("libros"), id); if (!tmp.renameTo(to)) tmp.copyTo(to, true); changed("files") }
+    override fun adopt(id: String, tmp: File) { val to = spot("libros", id); if (!tmp.renameTo(to)) tmp.copyTo(to, true); changed("files") }
     /** El libro se lee desde `f`. La copia propia solo se quita tras comprobar que el original es idéntico. */
     fun relink(id: String, f: File) {
-        val own = File(dir("libros"), id)
+        val own = spot("libros", id)
         if (own.exists() && (own.length() != f.length() || f.sha256() != id)) return
         link(id, f); own.delete()
     }
-    override fun dropFile(id: String) { File(dir("libros"), id).delete(); writableDatabase.delete("enlace", "id = ?", arrayOf(id)); changed("files") }
+    override fun dropFile(id: String) { spot("libros", id).delete(); writableDatabase.delete("enlace", "id = ?", arrayOf(id)); changed("files") }
     override fun coverIds() = names("portadas").toHashSet()
-    override fun cover(id: String) = File(dir("portadas"), id).takeIf { it.exists() }
-    override fun setCover(id: String, bytes: ByteArray) = File(dir("portadas"), id).writeBytes(bytes)
-    override fun dropCover(id: String) { File(dir("portadas"), id).delete() }
+    override fun cover(id: String) = spot("portadas", id).takeIf { it.exists() }
+    override fun setCover(id: String, bytes: ByteArray) = spot("portadas", id).writeBytes(bytes)
+    override fun dropCover(id: String) { spot("portadas", id).delete() }
     override fun fonts() = dir("letras").listFiles().orEmpty().associateBy { URLDecoder.decode(it.name, "UTF-8") }
     override fun setFont(name: String, bytes: ByteArray) = File(dir("letras"), URLEncoder.encode(name, "UTF-8")).writeBytes(bytes)
 
