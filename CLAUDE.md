@@ -108,7 +108,13 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
   1) `formats` y `folders` (`SECTIONS` en `ui/App.kt`; igual en `sections.js` del PC) no quitan capítulos de manga ni documentos, como sí hacen `authors` y `series`.
   2) Lo oculto se filtra en `shown` (`ui/Estado.kt`) por el manga de cada libro, y hay huecos: `unfollow` llama a `here.leave` antes de `keepHidden`, así que los capítulos del
   dispositivo de un manga oculto cambian de dueño sin la marca `priv`; en `settle` pasa igual con los que no encuentran su capítulo.
-  Arreglar los dos y añadir una prueba que oculte y recorra todas las secciones, Citas y el buscador incluidos.
+  El usuario confirma que lo que ve es lo oculto (caso 2). Arreglo: `keepHidden` antes de `leave`, y que `shown` mire también `hiddenSeries()`, no solo el manga del libro.
+  Descargas y Explorar archivos enseñan los nombres de todos los archivos sin mirar qué está oculto: quitarlos ahí también mientras las ocultas estén cerradas.
+  Añadir una prueba que oculte y recorra todas las secciones, Citas y el buscador incluidos.
+- **Pedido por el usuario el 2026-12-24, sin empezar (Android, próxima versión):** ocultar libros y documentos, uno o varios, con el mismo PIN que los mangas. Ya hay marca (`priv`, se sincroniza)
+  y `shown` la respeta, pero solo si hay alguna categoría de manga oculta (`hidden.isEmpty()` sale antes; igual en `shownBooks` del PC): sin eso, un libro oculto se vería.
+  Falta: «Ocultar» en el menú del libro, en la selección y en Documentos, con «Deshacer» y `offerPin`; una entrada «Ocultos» para verlos y devolverlos; y comprobar «Leyendo ahora», Citas,
+  diccionario, Dispositivo y nube, Modo niños y notificaciones. Decir al usuario que el archivo sigue en el dispositivo y otras apps lo ven.
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
 - **PC, para igualar a Android 0.6** (sin prisa): documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
