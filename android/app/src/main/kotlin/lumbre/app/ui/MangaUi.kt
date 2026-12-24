@@ -170,7 +170,7 @@ fun Estado.mangaOrder() = menu("Ordenar mi lista", ORDERS.map { (id, n) -> Optio
 /** `opened`: cuándo se leyó cada uno por última vez. */
 fun sortMangas(l: List<Rec>, how: String, opened: Map<String, Long> = emptyMap()): List<Rec> {
     val name = compareBy<Rec, String>(BY_NAME) { it.str("title") ?: "" }
-    return l.sortedWith(when (how) { "fresh" -> compareByDescending<Rec> { it.long("fresh") > 0 }.then(name); "read" -> compareByDescending<Rec> { opened[it.id] ?: 0 }.then(name); "added" -> compareByDescending<Rec> { it.long("added") }.then(name); else -> name })
+    return l.sortedWith(when (how) { "fresh" -> compareByDescending<Rec> { it.long("fresh") > 0 }.then(name); "read" -> compareByDescending<Rec> { opened[it.id] ?: 0L }.then(name); "added" -> compareByDescending<Rec> { it.long("added") }.then(name); else -> name })
 }
 
 private const val NONE = "\n" // «sin categoría»; ningún nombre puede llevar un salto de línea
@@ -182,11 +182,11 @@ private fun ListTab(s: Estado) {
     val cat = s.prefs.localStr("mangaCat")?.takeIf { it in names || it == NONE && names.isNotEmpty() && loose > 0 }
     if (all.isEmpty() && hidden.isEmpty()) return Empty("book", "Tu lista está vacía", "Busca un manga en Fuentes y pulsa «Seguir». Si aún no tienes ninguna fuente, empieza por Extensiones.") { Main("Ir a Extensiones") { s.tab = "extensions" }; Line("Traer mi copia de Mihon o Kotatsu") { s.pickMihon() } }
     // al buscar por título se mira en toda la lista; las ocultas nunca salen en «Todos»
-    val how = s.prefs.localStr("mangaSort") ?: "title"; val opened = remember(s.items, how) { if (how != "read") emptyMap() else HashMap<String, Long>().apply { for (b in s.items.orEmpty()) b.manga?.let { this[it] = maxOf(this[it] ?: 0, b.opened) } } }
+    val how = s.prefs.localStr("mangaSort") ?: "title"; val opened = remember(s.items, how) { if (how != "read") emptyMap() else HashMap<String, Long>().apply { for (b in s.items.orEmpty()) b.manga?.let { this[it] = maxOf(this[it] ?: 0L, b.opened) } } }
     val list = remember(all, q, cat, hidden, how, opened) { all.filter { m -> q in fold(m.str("title") ?: "") && (q.isNotEmpty() || when (cat) { null -> !mg.isHidden(m); NONE -> m.strs("cats").isEmpty(); else -> cat in m.strs("cats") }) }.let { sortMangas(it, how, opened) } }
     val pick = { id: String? -> s.prefs.saveLocal("mangaCat" to (if (id == null) JsonNull else j(id))) }
     val each = remember(list) { list.map { listOf(it.id) } }; SideEffect { s.picked.all = each }
-    Grid({ i -> list.getOrNull(i - 1)?.let { when { how == "read" -> (opened[it.id] ?: 0).let { t -> if (t > 0) monthOf(t) else "Sin abrir" }; how == "added" -> monthOf(it.long("added")); how == "fresh" && it.long("fresh") > 0 -> "Con novedades"; else -> letterOf(it.str("title") ?: "") } } }) {
+    Grid({ i -> list.getOrNull(i - 1)?.let { when { how == "read" -> (opened[it.id] ?: 0L).let { t -> if (t > 0) monthOf(t) else "Sin abrir" }; how == "added" -> monthOf(it.long("added")); how == "fresh" && it.long("fresh") > 0 -> "Con novedades"; else -> letterOf(it.str("title") ?: "") } } }) {
         wide { Column {
             Chips { Chip("Buscar capítulos nuevos", icon = "sync") { mg.refreshAll() }; Chip("Avisos") { s.autoSheet() }; Chip("AniList") { s.aniSheet() }; Chip("Copia de Mihon o Kotatsu") { s.pickMihon() }; Chip("Cambiar de fuente") { s.trail += EnVarios() }; if (!hasCats) Chip("Categorías") { s.catsSheet() } }
             if (hasCats && q.isEmpty()) Chips {
