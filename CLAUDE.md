@@ -89,6 +89,14 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 
 ## Pendiente
 - **Sin descargas públicas todavía** (decidido el 2026-12-24): se publicarán versiones cuando la de PC iguale a la de Android y las dos sean estables.
+- **Plan para Android aprobado por el usuario el 2026-12-24**, tras comparar con Mihon (detalles de cada punto, más abajo):
+  - **0.6.3:** que lo oculto no asome en ningún sitio, y ocultar libros y documentos.
+  - **0.7, «Mi lista»:** vistas compacta, amplia, solo portadas, lista y la completa de libros; títulos por fila (también en libros); sobre la portada, por leer (de fábrica), descargados e idioma;
+    botón de seguir leyendo, apagado de fábrica. Filtros de tres estados (incluir, excluir, nada): descargados, por leer, empezados y «Publicación terminada», con «Filtrado: n de m» a la vista y
+    un botón para quitarlo. Orden: añadir capítulos restantes, capítulo más reciente e invertir; «Sorpréndeme» abre uno sin empezar.
+  - **0.8:** tareas largas en segundo plano con su cola, historial, modo incógnito (sin rastro y con aviso visible) y almacenamiento (cuánto ocupa cada manga, borrar lo leído).
+  - **Después:** estadísticas, con libros y sin lo oculto; el tiempo ya leído viene en la copia de Mihon (`history`, campo 104 del manga: 1 dirección, 2 última lectura, 3 duración).
+  - **Descartado:** última comprobación, fecha de obtención y número de capítulos como orden, filtro de favoritos, interruptor «Solo descargados» y «Apóyanos».
 - **Idea investigada el 2026-12-24 y sin decidir:** aprender idiomas (solo Android). Guardar la frase de cada palabra y enviarla a AnkiDroid (su API, opcional);
   repaso propio con FSRS solo si se echa en falta. Japonés en manga: tocar un bocadillo, leerlo y buscarlo. Partir de Yomihon (Apache 2.0:
   `FastOcrEngine`, `JapaneseDeinflector`, diccionarios Yomitan) con los modelos `mocr_2025` de `bluolightning/manga-ocr-tflite` (unos 80 MB, descarga aparte con huella fijada).
