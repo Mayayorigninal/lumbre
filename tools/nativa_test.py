@@ -125,8 +125,8 @@ def section(name):
     for way in (0, 1, 1, -1, -1):  # el menú no cabe entero
         if way:
             sh(f'input swipe 300 {1700 if way > 0 else 700} 300 {500 if way > 0 else 1900} 300'); time.sleep(1)
-        if see(name, 2, True): break
-    at = [(x, y) for t, x, y in screen() if t == name and y > 160]  # arriba está el título de la sección abierta
+        at = [(x, y) for t, x, y in screen() if t == name and y > 230]  # arriba está el título de la sección abierta
+        if at: break
     if not at: raise RuntimeError(f'no está la sección «{name}»: {[t for t, *_ in screen()][:40]}')
     sh(f'input tap {at[0][0]} {at[0][1]}'); time.sleep(1.2)
 
@@ -1295,6 +1295,9 @@ def veiled(seed):
         out = {}
         for name in ('Leyendo ahora', 'Libros', 'Historial', 'Favoritos', 'Autores', 'Series', 'Formatos', 'Carpetas', 'Descargas', 'Almacenamiento', 'Estadísticas', 'Citas y notas', 'Mi diccionario', 'Manga'):
             section(name); time.sleep(1.5); l = [t for t, *_ in screen()]
+            if name == 'Autores':  # lo de prueba queda al final
+                for _ in range(6): sh('input swipe 500 1900 500 400 80')
+                time.sleep(1); l += [t for t, *_ in screen()]
             if name == 'Descargas': tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5); l += [t for t, *_ in screen()]; sh('input keyevent 4 4')
             if hit := {t for t in l if any(w in t.lower() for w in words)}: out[name] = sorted(hit)[:4]
         section('Libros'); tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5)
@@ -1323,7 +1326,7 @@ def tasks(seed):
     adb('reverse', 'tcp:8099', 'tcp:8099'); files = lambda: set(sh(f'ls {DATA}/files/libros', check=False).split()); go = lambda: sh(f'am start -W -n {PKG}/.MainActivity')
     note = lambda: sh(f"dumpsys notification --noredact | grep -A60 'pkg={PKG}' | grep -E 'android.(title|text)='", check=False)
     tab('Fuentes'); tap('Fuente de prueba'); tap('Casos raros'); see('Dobles', 30, True); tap('Seguir', exact=True); time.sleep(2)
-    CONTROL('tortuga', True); was = files()
+    CONTROL('caracol', True); was = files()
     for _ in range(4):
         if see('Lento', 2, True): break
         sh('input swipe 540 1700 540 1000 250'); time.sleep(.8)
@@ -1333,14 +1336,14 @@ def tasks(seed):
     fg = sh(f'dumpsys activity services {PKG} | grep -E "isForeground=true|SystemForegroundService"', check=False); ok('isForeground=true' in fg, 'en primer plano, para que Android no la cierre', fg[:300])
     sh('cmd statusbar expand-notifications'); time.sleep(2); shot('183-notificacion'); sh('cmd statusbar collapse'); time.sleep(1)
     sh(f'am broadcast -n {PKG}/lumbre.app.Parar', check=False); time.sleep(4); n = note(); ok('Descargando' not in n and files() == was, '«Parar» la para y quita la notificación', n)
-    CONTROL('tortuga', False); go(); time.sleep(2); ok(see('sin descargar', 8), 'al volver, la cola sigue ahí', seen()); shot('184-vuelve'); at = [(x, y) for t, x, y in screen() if t == 'Seguir'][0]; sh(f'input tap {at[0]} {at[1]}'); time.sleep(1.8); sh('input keyevent 3')
+    CONTROL('caracol', False); go(); time.sleep(2); ok(see('sin descargar', 8), 'al volver, la cola sigue ahí', seen()); shot('184-vuelve'); at = [(x, y) for t, x, y in screen() if t == 'Seguir'][0]; sh(f'input tap {at[0]} {at[1]}'); time.sleep(1.8); sh('input keyevent 3')
     ok(until(lambda: len(files()) == len(was) + 1, 60), 'y termina en segundo plano', files() - was); ok(until(lambda: 'Descargados' in note(), 15), 'avisa al acabar', note())
     # cerrada a la fuerza a media descarga: al abrirla continúa
-    CONTROL('tortuga', True); sh(f"rm -f {DATA}/files/libros/{next(iter(files() - was))}"); sh(f'am force-stop {PKG}'); go(); time.sleep(3); tab('Mi lista'); tap('Casos raros'); time.sleep(3); sh(f'rm -rf {DATA}/cache/capitulos'); had = files()
+    CONTROL('caracol', True); sh(f"rm -f {DATA}/files/libros/{next(iter(files() - was))}"); sh(f'am force-stop {PKG}'); go(); time.sleep(3); tab('Mi lista'); tap('Casos raros'); time.sleep(3); sh(f'rm -rf {DATA}/cache/capitulos'); had = files()
     for _ in range(4):
         if see('Lento', 2, True): break
         sh('input swipe 540 1700 540 1000 250'); time.sleep(.8)
-    hold('Lento'); tap('Descargar', exact=True); see('Descargando', 10); time.sleep(2); sh(f'am force-stop {PKG}'); CONTROL('tortuga', False); go(); ok(until(lambda: len(files()) == len(had) + 1, 90), 'cortada a la fuerza, la descarga se retoma sola al abrir', (files() - had, seen())); shot('185-retomada')
+    hold('Lento'); tap('Descargar', exact=True); see('Descargando', 10); time.sleep(2); sh(f'am force-stop {PKG}'); CONTROL('caracol', False); go(); ok(until(lambda: len(files()) == len(had) + 1, 90), 'cortada a la fuerza, la descarga se retoma sola al abrir', (files() - had, seen())); shot('185-retomada')
     # buscar capítulos y salir
     time.sleep(2); urllib.request.urlopen('http://127.0.0.1:8099/nuevo').read(); tab('Mi lista'); tap('Buscar capítulos nuevos', exact=True); sh('input keyevent 3'); ok(until(lambda: any(len(m['chapters']) == 4 for m in rec('mangas', lambda m: 'espada' in m['title'])), 40), 'buscar capítulos también acaba fuera de la app'); go()
 

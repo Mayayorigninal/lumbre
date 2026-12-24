@@ -155,8 +155,8 @@ private fun Figures(l: List<Pair<String, String>>) = FlowRow(Modifier.fillMaxWid
 
 // ---- Almacenamiento ----
 
-/** Lo que ocupan los capítulos de un manga que guardó Lumbre. */
-private class Peso(val m: Rec?, val title: String, val all: List<Item>, val read: List<Item>, sizes: Map<String, Long>) { val size = all.sumOf { sizes[it.id] ?: 0 }; val free = read.sumOf { sizes[it.id] ?: 0 } }
+/** Lo que ocupan los capítulos de un manga que guardó Lumbre. `again`: se pueden volver a traer de su web; los demás solo se borran de uno en uno y avisando. */
+private class Peso(val again: Boolean, val m: Rec?, val title: String, val all: List<Item>, val read: List<Item>, sizes: Map<String, Long>) { val size = all.sumOf { sizes[it.id] ?: 0 }; val free = read.sumOf { sizes[it.id] ?: 0 } }
 private class Sitio(val books: Long, val nBooks: Int, val covers: Long, val pages: Long, val veiled: Long, val list: List<Peso>)
 private fun weigh(d: File): Long = d.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 @Composable
@@ -164,22 +164,22 @@ fun SpaceView(s: Estado) {
     val v by s.db.version.collectAsState(); var turn by remember { mutableIntStateOf(0) }
     val c by produceState<Sitio?>(null, v, turn, s.app.hiddenOpen) { value = withContext(Dispatchers.IO) {
         val sizes = s.db.ownSizes(); val all = s.db.items().filter { it.id in sizes }; val off = if (s.app.hiddenOpen) emptySet() else s.manga.hiddenOf(all); val see = all.filter { it.id !in off }; val by = s.db.summaries().associateBy { it.id }; val books = see.filter { it.manga == null }
-        val list = see.filter { it.manga != null }.groupBy { it.manga!! }.map { (id, l) -> val read = s.manga.lista.live(id)?.strs("read")?.toHashSet().orEmpty(); Peso(by[id], by[id]?.str("title") ?: l[0].series, l, l.filter { it.chapter in read || it.done || it.progress > .98f }, sizes) }.sortedByDescending { it.size }
+        val list = see.filter { it.manga != null }.groupBy { it.manga!! }.map { (id, l) -> val read = s.manga.lista.live(id)?.strs("read")?.toHashSet().orEmpty(); val m = by[id]; val again = m != null && s.manga.asks(m); Peso(again, m, m?.str("title") ?: l[0].series, l, if (!again) emptyList() else l.filter { it.chapter in read || it.done || it.progress > .98f }, sizes) }.sortedByDescending { it.size }
         Sitio(books.sumOf { sizes[it.id] ?: 0 }, books.size, s.db.coversSize(), weigh(s.manga.pagesDir) + weigh(File(s.app.cacheDir, "fuentes")), all.filter { it.id in off }.sumOf { sizes[it.id] ?: 0 }, list)
     } }; val x = c ?: return Waiting("Calculando…")
-    val drop = { l: List<Item>, what: String, free: Long -> s.task { if (s.confirm("Borrar descargas", "Se borrarán ${few(l.size, "capítulo descargado", "capítulos descargados")} $what (${size(free)}). Seguirán en su manga, con lo leído, y se podrán volver a leer de su web o a descargar.", "Borrar", true)) { s.io { for (b in l) s.db.dropFile(b.id) }; turn++; s.toast("Liberados ${size(free)}") } }; Unit }
+    val drop = { l: List<Item>, what: String, free: Long, again: Boolean -> s.task { if (s.confirm("Borrar descargas", "Se borrarán ${few(l.size, "capítulo descargado", "capítulos descargados")} $what (${size(free)}). ${if (again) "Seguirán en su manga, con lo leído, y se podrán volver a leer de su web o a descargar." else "Lumbre no sabe volver a descargarlos: no se podrán recuperar."}", "Borrar", true)) { s.io { for (b in l) s.db.dropFile(b.id) }; turn++; s.toast("Liberados ${size(free)}") } }; Unit }
     val read = x.list.flatMap { it.read }; val free = x.list.sumOf { it.free }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = bottom()) {
         item { Column {
             Section("Lo que ocupa Lumbre") {
                 for ((n, z) in listOf("Capítulos descargados" to x.list.sumOf { it.size }, "Libros copiados (${x.nBooks})" to x.books, "Carátulas" to x.covers, "Páginas y portadas de paso" to x.pages) + if (x.veiled > 0) listOf("Lo oculto" to x.veiled) else emptyList()) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) { Text(n, Modifier.weight(1f)); Small(size(z)) }
                 Small("No cuentan los libros que se leen desde su carpeta ni lo descargado con Mihon y Kotatsu: esos archivos no son de Lumbre y aquí no se tocan.")
-                Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(8.dp)) { if (read.isNotEmpty()) Main("Borrar lo ya leído (${size(free)})") { drop(read, "que ya has leído", free) }; if (x.pages > 1_000_000) Line("Vaciar lo de paso") { s.task { s.io { s.manga.pagesDir.deleteRecursively(); File(s.app.cacheDir, "fuentes").deleteRecursively() }; turn++; s.toast("Hecho. Se volverá a traer cuando haga falta.") } } }
+                Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(8.dp)) { if (read.isNotEmpty()) Main("Borrar lo ya leído (${size(free)})") { drop(read, "que ya has leído", free, true) }; if (x.pages > 1_000_000) Line("Vaciar lo de paso") { s.task { s.io { s.manga.pagesDir.deleteRecursively(); File(s.app.cacheDir, "fuentes").deleteRecursively() }; turn++; s.toast("Hecho. Se volverá a traer cuando haga falta.") } } }
             }
             if (x.list.isEmpty()) Text("No hay capítulos descargados con Lumbre.", Modifier.padding(18.dp, 20.dp), pal.mut)
         } }
         items(x.list, { it.all[0].id }) { p -> Row(Modifier.fillMaxWidth().clickable { s.menu(p.title, listOf(
-            if (p.read.isNotEmpty()) Option("check", "Borrar los ${p.read.size} ya leídos (${size(p.free)})") { drop(p.read, "de «${p.title}» que ya has leído", p.free) } else null, Option("trash", "Borrar todos (${size(p.size)})") { drop(p.all, "de «${p.title}»", p.size) },
+            if (p.read.isNotEmpty()) Option("check", "Borrar los ${p.read.size} ya leídos (${size(p.free)})") { drop(p.read, "de «${p.title}» que ya has leído", p.free, true) } else null, Option("trash", "Borrar todos (${size(p.size)})") { drop(p.all, "de «${p.title}»", p.size, p.again) },
             p.m?.let { m -> Option("book", "Ver el manga") { s.go("manga"); s.openManga(m) } })) }.padding(18.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Pic(s, p.m?.str("cover"), p.m?.id, "", Modifier.size(40.dp, 58.dp), p.m?.long("cov") ?: 0)
             Column(Modifier.weight(1f)) { Text(p.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Small(few(p.all.size, "capítulo", "capítulos") + if (p.read.isNotEmpty()) " · ${few(p.read.size, "leído", "leídos")}" else "", lines = 1) }; Text(size(p.size), color = pal.acc)
