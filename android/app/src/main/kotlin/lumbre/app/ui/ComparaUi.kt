@@ -73,7 +73,7 @@ private fun Estado.pickSources(then: () -> Unit) = task {
 private fun Estado.compare(p: EnComparar) { p.job?.cancel(); p.rows.clear(); p.bad.clear(); p.done = 0; p.total = -1; p.error = null; p.job = scope.launch { try {
     p.mine = io { manga.lista.live(p.from.id) } ?: p.from; val m = p.mine!!; val l = moveSources().filter { it.id != m.str("source") }; p.total = l.size
     manga.findAll(m, l) { x, r -> p.done++; r.onSuccess { if (it != null) { p.rows += it; p.rows.sortWith(compareByDescending<Vez> { v -> v.sure }.thenBy(BEST) { v -> v.s }.thenBy { v -> l.indexOf(v.source) }) } }.onFailure { p.bad += x.str("name") ?: "" } }
-} catch (e: CancellationException) { throw e } catch (e: Exception) { p.error = e.message ?: "$e" } } }
+} catch (e: CancellationException) { throw e } catch (e: Exception) { p.error = manga.why(e) } } }
 @Composable
 fun CompareScreen(s: Estado, p: EnComparar) {
     LaunchedEffect(p) { if (p.job == null) s.compare(p) }

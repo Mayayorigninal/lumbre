@@ -58,7 +58,7 @@ class EnFuente(s: Estado, val source: Rec, var mode: String = "popular", query: 
             if (mine != turn) return@launch
             val known = items.mapTo(HashSet()) { it.str("url") }; page++; more = r.yes("more")
             items += r.objs("items").filter { known.add(it.str("url")) }.map { it.with("source" to source["id"]!!, "sourceName" to j(source.str("name"))) }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { if (mine == turn) error = e.message ?: "$e" } }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { if (mine == turn) error = st.manga.why(e) } }
     }
 }
 /** Buscar en todas las fuentes; con `from`, para pasar ese manga a otra. */
@@ -81,10 +81,10 @@ class Exts(val repos: List<Rec>, val items: List<Rec>, /** Las que tiene Mihon e
 class Motores(s: Estado) {
     private var refresh = true
     val sources = Load(s) { s.source("sources").jsonArray.map { it.jsonObject } }
-    val exts: Load<Exts> = Load(s) { val repos = s.source("repos").jsonArray.map { it.jsonObject }; val l = s.io { s.manga.extensions(refresh && repos.isNotEmpty()) }; Exts(repos, l, s.source("others").jsonArray.map { it.jsonObject }).also { refresh = false } }
+    val exts: Load<Exts> = Load(s) { val all = refresh; try { val repos = s.source("repos").jsonArray.map { it.jsonObject }; val l = s.io { s.manga.extensions(refresh && repos.isNotEmpty()) }; Exts(repos, l, s.source("others").jsonArray.map { it.jsonObject }).also { refresh = false } } finally { if (all && (sources.value != null || sources.error != null)) sources.again() } }
     /** Al volver a mirar: lo que Mihon haya instalado o quitado mientras tanto, sin preguntar a ningún repositorio. */
     suspend fun look(s: Estado) { val d = exts.value ?: return exts.ask(); val o = runCatching { s.source("others").jsonArray.map { it.jsonObject } }.getOrNull() ?: return; if (o != d.others && exts.value === d) exts.put(Exts(d.repos, d.items, o)) }
-    fun reload(all: Boolean = false) { if (all) refresh = true; exts.again(); sources.again() }
+    fun reload(all: Boolean = false) { if (all) refresh = true; exts.again(); if (!all) sources.again() } // con `all`, las fuentes van después: puede haberse copiado una versión nueva de Mihon
 }
 suspend fun Estado.source(method: String, vararg p: Pair<String, JsonElement>): JsonElement = io { manga.motor.call(method, JsonObject(p.toMap())) }
 
@@ -304,7 +304,7 @@ private fun Estado.findEverywhere(p: EnTodas, query: String) {
             catch (e: CancellationException) { throw e } catch (e: Exception) { p.bad += x.str("name") ?: "" }
             p.done++
         } } }.forEach { it.join() }
-    } catch (e: CancellationException) { throw e } catch (e: Exception) { p.error = e.message ?: "$e" } }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { p.error = manga.why(e) } }
 }
 @Composable
 private fun GlobalScreen(s: Estado, p: EnTodas) {
@@ -374,7 +374,7 @@ val DIRS = listOf("rtl" to "← Manga", "ltr" to "Cómic →", "strip" to "Tira 
 private fun Estado.loadManga(p: EnManga) { p.asked = true; p.error = null; scope.launch { try {
     val r = io { val x = manga.lista.refresh(manga.lista.live(p.first.id) ?: p.m); db.batch { manga.lista.live(p.first.id)?.let { if (it.long("fresh") > 0) manga.lista.saveSource(it.with("fresh" to j(0))) } }; x }
     p.m = r.manga; p.loaded = true
-} catch (e: CancellationException) { throw e } catch (e: Exception) { p.error = e.message ?: "$e" } } }
+} catch (e: CancellationException) { throw e } catch (e: Exception) { p.error = manga.why(e) } } }
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MangaScreen(s: Estado, p: EnManga) {

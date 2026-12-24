@@ -828,6 +828,9 @@ ASKED = lambda c: {x for x in urllib.request.urlopen('http://127.0.0.1:8099/pedi
 
 
 def chapter(name):
+    for _ in range(4):  # la lista puede quedar más abajo
+        if see(name, 3, True): break
+        sh('input swipe 540 1700 540 1000 250'); time.sleep(.8)
     k = logged(); tap(name, exact=True); return k
 
 
@@ -903,6 +906,7 @@ def online(seed):
     go(); sh('input swipe 540 1500 540 1000 200'); at = see('Lento', 5, True); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('76-menu')
     was = files(); tap('Descargar', exact=True); ok(see('Cancelar', 10, True), 'enseña cuánto lleva la descarga', [t for t, *_ in screen()][:14]); shot('77-bajando'); tap('Cancelar', exact=True)
     ok(see('cancelada', 15) and files() == was, 'y se puede cancelar', files() - was)
+    if not see('Dobles', 3, True): sh('input swipe 540 1700 540 1000 250'); time.sleep(.8)
     at = see('Dobles', 5, True); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); tap('Descargar', exact=True)
     ok(until(lambda: len(files()) == len(was) + 1, 40), 'descargado cuando se pide', files() - was)
     b = rec('books', lambda r: r.get('chapter') == '/manga/2/1'); ok(len(b) == 1 and not b[0].get('online') and b[0].get('cfi'), 'y conserva por dónde iba', b)

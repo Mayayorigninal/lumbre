@@ -60,7 +60,7 @@ class Manga(private val app: Lumbre) {
         try {
             here.forget(); val list = db.summaries().filter { asks(it) || it.str("source") == HERE && here.has(it.str("url")) }.map { it.id }; val r = lista.run(list, { !isActive }) { step = "Buscando capítulos nuevos: ${it + 1} de ${list.size}" }; step = null
             tell((if (r.n > 0) newCount(r.n) else "No hay capítulos nuevos") + if (r.bad > 0) " · ${r.bad} sin respuesta" else ""); after(r.found)
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { tell(e.message ?: "$e") } finally { step = null }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { tell(why(e)) } finally { step = null }
     } }
     /** Al abrir Lumbre: los que tocan. Sin conexión lo deja para la próxima vez. */
     fun autoUpdate() { if (working?.isActive == true || !online()) return; working = app.scope.launch {
@@ -152,9 +152,11 @@ class Manga(private val app: Lumbre) {
             !online() -> "No hay conexión a internet."
             t.contains("cloudflare", true) || code == "403" -> "La web pide comprobar que no eres un robot. Ábrela, espera a que cargue y vuelve a intentarlo."
             code == "429" -> "La web ha limitado las descargas por ir muy rápido. Espera un rato."
-            code == "404" || code == "410" -> "La web ya no tiene este capítulo. Prueba a cambiar de fuente."
+            code == "404" || code == "410" -> "La web ya no tiene lo que se le pide. Vuelve a intentarlo más tarde o prueba otra fuente."
             code != null && code[0] == '5' -> "La web tiene problemas ahora mismo (error $code)."
             t.contains("SocketTimeout") || t.contains("timeout", true) -> "La web tarda demasiado en responder."
+            t.contains("SSL") || t.contains("CertPath") -> "La conexión con la web no es segura: su certificado no es válido."
+            listOf("unexpected end of stream", "Connection reset", "ConnectException", "Connection refused", "Broken pipe", "stream was reset").any { t.contains(it, true) } -> "La web ha cortado la conexión. Vuelve a intentarlo."
             t.contains("ENOSPC") || t.contains("No space left") -> NO_ROOM
             t.contains("UnknownHost") -> "No se encuentra la web de esta fuente: puede haber cambiado de dirección."
             else -> e.message ?: "$e"
