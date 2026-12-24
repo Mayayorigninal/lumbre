@@ -107,6 +107,8 @@ private fun Library(s: Estado) {
     BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
     BackHandler(!drawer.isOpen && s.query != null) { s.query = null }
     BackHandler(!drawer.isOpen && s.query == null && s.group != null) { s.group = null }
+    // lo marcado es de una pantalla: en otra no se vería qué se está tocando
+    LaunchedEffect(s.section, s.group, s.tab, s.trail.lastOrNull(), s.app.hiddenOpen) { s.picked.clear() }
     // el menú se prepara cuando la biblioteca ya se ve: hacerlo al arrancar la retrasaba
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(s.items != null) { if (s.items != null) { kotlinx.coroutines.delay(500); ready = true } }
@@ -116,9 +118,10 @@ private fun Library(s: Estado) {
             s.busy?.let { Row(Modifier.fillMaxWidth().background(pal.card).padding(16.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Small(it, lines = 1) } }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (sec.view != null) sec.view.invoke(s) else Books(s, sec)
-                if (sec.view == null && sec.id != "trash") FloatingActionButton({ s.addMenu() }, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).semantics { contentDescription = "Añadir libros" }, CircleShape, pal.amber, if (pal.dark) Color(0xFF221504) else Color.White) { Ico("add") }
+                if (sec.view == null && sec.id != "trash" && s.picked.none) FloatingActionButton({ s.addMenu() }, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).semantics { contentDescription = "Añadir libros" }, CircleShape, pal.amber, if (pal.dark) Color(0xFF221504) else Color.White) { Ico("add") }
                 SnackbarHost(s.snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(end = if (sec.view == null) 72.dp else 0.dp))
             }
+            PickBar(s, sec)
         }
     }
 }
@@ -181,7 +184,10 @@ private fun Books(s: Estado, sec: Sec) {
         val head: (@Composable () -> Unit)? = if (q.isNotEmpty()) null else when (sec.id) { "series" -> { { SeriesCard(s) } }; "authors" -> { { AuthorsCard(s) } }; else -> null }
         if (gs.isEmpty()) return if (head == null) Nothing(s, sec) else Column { head(); Box(Modifier.weight(1f)) { Nothing(s, sec) } }
         val shift = if (head != null) 1 else 0
-        Quick({ i -> gs.getOrNull(i - shift)?.let { letterOf(it.first) } }) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) { head?.let { h -> item("cabecera") { h() } }; items(gs, { it.first }) { (g, n) -> Row(Modifier.fillMaxWidth().clickable { s.group = g }.background(pal.card).padding(18.dp, 14.dp), Arrangement.spacedBy(16.dp)) { Ico(sec.icon, tint = pal.mut); Text(g, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Small("$n") }; HorizontalDivider(color = pal.line) } } }
+        // una serie marcada son todos sus libros
+        val inside = remember(all, sec) { HashMap<String, ArrayList<String>>().apply { for (b in all) if (!b.trash) for (g in sec.group.invoke(b)) getOrPut(g) { ArrayList() } += b.id } }
+        SideEffect { s.picked.all = gs.mapNotNull { inside[it.first] } }
+        Quick({ i -> gs.getOrNull(i - shift)?.let { letterOf(it.first) } }) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) { head?.let { h -> item("cabecera") { h() } }; items(gs, { it.first }) { (g, n) -> Row(Modifier.fillMaxWidth().pick(s, inside[g].orEmpty()) { s.group = g }.background(pal.card).padding(18.dp, 14.dp), Arrangement.spacedBy(16.dp)) { Ico(sec.icon, tint = pal.mut); Text(g, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Small("$n") }; HorizontalDivider(color = pal.line) } } }
         return
     }
     val sort = sec.sort ?: app.str("sort") ?: "opened"; val flip = sec.sort == null && app.yes("flip")
@@ -190,6 +196,7 @@ private fun Books(s: Estado, sec: Sec) {
             .sortedWith(if (sec.id == "series") compareBy { it.pos.replace(',', '.').toFloatOrNull() ?: 1e9f } else (SORTS[sort] ?: SORTS.getValue("opened")).second.let { if (flip) it.reversed() else it })
     }
     if (list.isEmpty()) return Nothing(s, sec)
+    val each = remember(list) { list.map { listOf(it.id) } }; SideEffect { s.picked.all = each }
     val label = { i: Int -> list.getOrNull(i)?.let { b -> if (sec.id == "series") null else when (sort) { "title" -> letterOf(b.title); "author" -> letterOf(b.author); "format" -> b.format.uppercase(); "size" -> size(b.size); "added" -> monthOf(b.added); "time" -> monthOf(b.time); else -> if (b.opened > 0) monthOf(b.opened) else "Sin abrir" } } }
     if (view == "full" || view == "brief") Quick(label) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) { items(list, { it.id }, { view }) { if (view == "full") FullRow(s, it) else BriefRow(s, it) } } }
     else QuickGrid(label) { st -> LazyVerticalGrid(GridCells.Adaptive(if (view == "grid") 104.dp else 112.dp), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, bottom().calculateBottomPadding()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { items(list, { it.id }, contentType = { view }) { Cell(s, it, view == "thumbs") } } }
@@ -204,7 +211,7 @@ private fun Books(s: Estado, sec: Sec) {
 
 @Composable
 private fun FullRow(s: Estado, b: Item) = Column(Modifier.background(pal.card)) {
-    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { s.bookMenu(b) }) { s.open(b.id) }.padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), Arrangement.spacedBy(14.dp)) {
+    Row(Modifier.fillMaxWidth().pick(s, listOf(b.id)) { s.open(b.id) }.padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), Arrangement.spacedBy(14.dp)) {
         Cover(s, b, Modifier.size(78.dp, 114.dp))
         Column(Modifier.weight(1f)) {
             Text(b.title, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 21.sp)
@@ -215,7 +222,7 @@ private fun FullRow(s: Estado, b: Item) = Column(Modifier.background(pal.card)) 
             CompositionLocalProvider(LocalContentColor provides pal.mut) {
                 Row(Modifier.widthIn(max = 420.dp).fillMaxWidth().offset(x = (-10).dp), Arrangement.SpaceBetween) {
                     IconBtn("star", "Favorito", b.fav, fill = b.fav) { s.mark(b, "fav", !b.fav) }; IconBtn("clock", "Por leer", b.todo) { s.mark(b, "todo", !b.todo, "done") }
-                    IconBtn("check", "Leído", b.done) { s.mark(b, "done", !b.done, "todo") }; IconBtn("layers", "Colecciones", b.cols.isNotEmpty()) { s.editCollections(b) }; IconBtn("more", "Más opciones") { s.bookMenu(b) }
+                    IconBtn("check", "Leído", b.done) { s.mark(b, "done", !b.done, "todo") }; IconBtn("layers", "Colecciones", b.cols.isNotEmpty()) { s.editCollections(listOf(b)) }; IconBtn("more", "Más opciones") { s.bookMenu(b) }
                 }
             }
         }
@@ -224,7 +231,7 @@ private fun FullRow(s: Estado, b: Item) = Column(Modifier.background(pal.card)) 
 }
 @Composable
 private fun BriefRow(s: Estado, b: Item) = Column(Modifier.background(pal.card)) {
-    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { s.bookMenu(b) }) { s.open(b.id) }.padding(14.dp, 8.dp, 4.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().pick(s, listOf(b.id)) { s.open(b.id) }.padding(14.dp, 8.dp, 4.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Cover(s, b, Modifier.size(40.dp, 58.dp), small = true)
         Column(Modifier.weight(1f)) { Text(b.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Small(listOf(b.author, b.format.uppercase(), pct(b.progress)).filter { it.isNotEmpty() }.joinToString(" · "), lines = 1) }
         IconBtn("more", "Más opciones", tint = pal.mut) { s.bookMenu(b) }
@@ -232,7 +239,7 @@ private fun BriefRow(s: Estado, b: Item) = Column(Modifier.background(pal.card))
     HorizontalDivider(color = pal.line)
 }
 @Composable
-private fun Cell(s: Estado, b: Item, text: Boolean, kids: Boolean = false) = Column(Modifier.combinedClickable(onLongClick = { if (!kids) s.bookMenu(b) }) { s.open(b.id) }) {
+private fun Cell(s: Estado, b: Item, text: Boolean, kids: Boolean = false) = Column(if (kids) Modifier.clickable { s.open(b.id) } else Modifier.pick(s, listOf(b.id)) { s.open(b.id) }) {
     Cover(s, b, Modifier.fillMaxWidth().aspectRatio(2f / 3))
     if (text) { if (!kids) Bar(b.progress, Modifier.padding(top = 7.dp)); Text(b.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp); if (b.author.isNotEmpty() && !kids) Small(b.author, lines = 1) }
 }

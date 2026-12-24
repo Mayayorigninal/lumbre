@@ -103,11 +103,12 @@ private fun Estado.pickMangas(title: String, text: String?, on: (Rec) -> Boolean
     } }
 }
 private fun Estado.chooseFor(name: String) = pickMangas(name, null, { name in it.strs("cats") }) { m, v -> manga.setCat(m.id, name, v) }
-fun Estado.mangaCats(m: Rec) = sheet("Categorías") { Column(Modifier.padding(horizontal = 20.dp)) {
+fun Estado.mangaCats(l: List<Rec>) = sheet("Categorías") { Column {
     val v by db.mangas.collectAsState(); prefs.version.intValue; val hidden = prefs.of("manga").strs("hidden")
-    val now by produceState<Pair<List<String>, List<String>>?>(null, v, prefs.version.intValue) { value = withContext(Dispatchers.IO) { manga.cats().filter { app.hiddenOpen || it !in hidden } to manga.lista.live(m.id)?.strs("cats").orEmpty() } }
-    Small(m.str("title") ?: ""); now?.let { (names, mine) -> for (n in names) Toggle(n, n in mine) { on -> task { io { manga.setCat(m.id, n, on) } } } }
-    Line("Nueva categoría") { task { val n = askCat("Nueva categoría") ?: return@task; io { manga.order(manga.cats() + n); manga.setCat(m.id, n, true) } } }
+    val now by produceState<Pair<List<String>, List<String>>?>(null, v, prefs.version.intValue) { value = withContext(Dispatchers.IO) { val ids = l.mapTo(HashSet()) { it.id }; val all = db.summaries(); manga.cats(all).filter { app.hiddenOpen || it !in hidden } to all.filter { it.id in ids }.flatMap { it.strs("cats") } } }
+    val put = { n: String, on: Boolean -> db.batch { for (m in l) manga.setCat(m.id, n, on) } }
+    Small(if (l.size == 1) l[0].str("title") ?: "" else "${l.size} mangas", Modifier.padding(horizontal = 20.dp)); now?.let { (names, mine) -> for (n in names) Some(n, mine.count { it == n }, l.size) { on -> task { io { put(n, on) } } } }
+    Line("Nueva categoría", Modifier.padding(horizontal = 20.dp)) { task { val n = askCat("Nueva categoría") ?: return@task; io { manga.order(manga.cats() + n); put(n, true) } } }
 } }
 /** Crear, ordenar, renombrar, ocultar y quitar. */
 fun Estado.catsSheet() = sheet("Categorías") { Column(Modifier.padding(horizontal = 20.dp)) {

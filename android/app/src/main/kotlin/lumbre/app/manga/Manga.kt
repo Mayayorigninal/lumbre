@@ -53,13 +53,13 @@ class Manga(private val app: Lumbre) {
         return db.summaries().filter { m -> asks(m) && (mode != "picked" || m.yes("auto")) && !lista.resting(m.id, now) && due(forecast(m, now), checks[m.id] ?: 0, now, mode == "daily") }.map { it.id }
     }
     /** ¿Tiene una web donde preguntar? Lo que solo está en un dispositivo y lo que viene de Kotatsu sin enlazar, no. */
-    private fun asks(m: Rec) = m.str("source").let { it != HERE && it?.startsWith(KOTATSU) != true }
+    fun asks(m: Rec) = m.str("source").let { it != HERE && it?.startsWith(KOTATSU) != true }
     private var working: Job? = null
-    /** Todos, porque lo pide el usuario. */
-    fun refreshAll() { if (working?.isActive == true) return; working = app.scope.launch {
+    /** Los de `ids` o todos, porque lo pide el usuario. `said`: qué decir al acabar si son recién añadidos. */
+    fun refreshAll(ids: List<String>? = null, said: String? = null) { val before = working; if (ids == null && before?.isActive == true) return; working = app.scope.launch {
         try {
-            here.forget(); val list = db.summaries().filter { asks(it) || it.str("source") == HERE && here.has(it.str("url")) }.map { it.id }; val r = lista.run(list, { !isActive }) { step = "Buscando capítulos nuevos: ${it + 1} de ${list.size}" }; step = null
-            tell((if (r.n > 0) newCount(r.n) else "No hay capítulos nuevos") + if (r.bad > 0) " · ${r.bad} sin respuesta" else ""); after(r.found)
+            before?.join(); if (ids == null) here.forget(); val list = ids ?: db.summaries().filter { asks(it) || it.str("source") == HERE && here.has(it.str("url")) }.map { it.id }; val r = lista.run(list, { !isActive }) { step = "Buscando capítulos nuevos: ${it + 1} de ${list.size}" }; step = null
+            tell(if (said != null) said + (if (r.bad > 0) " · ${r.bad} sin respuesta: se reintentará al abrirlos" else "") else (if (r.n > 0) newCount(r.n) else "No hay capítulos nuevos") + if (r.bad > 0) " · ${r.bad} sin respuesta" else ""); after(r.found)
         } catch (e: CancellationException) { throw e } catch (e: Exception) { tell(why(e)) } finally { step = null }
     } }
     /** Al abrir Lumbre: los que tocan. Sin conexión lo deja para la próxima vez. */
@@ -191,6 +191,14 @@ class Manga(private val app: Lumbre) {
         } finally { step = null; stoppable = false }
         if (halted) { tell("Descarga cancelada"); return@withPermit -1 }; n
     }
+    /** Los `n` siguientes sin leer de cada manga. */
+    fun downloadNext(ids: List<String>, n: Int) { app.scope.launch {
+        var got = 0; var bad = false
+        for (id in ids) { val m = lista.live(id) ?: continue; val books = booksBy(id); val read = m.strs("read").toHashSet()
+            val r = many(m, inOrder(m).filter { c -> c.str("url") !in read && books[c.str("url")]?.let { it.yes("done") || (it.num("progress") ?: 0.0) > .98 } != true }.take(n)); if (halted) return@launch; if (r > 0) got += r else if (r < 0) bad = true }
+        if (got > 0 || !bad) tell(if (got > 0) "Descargados: ${newChapters(got)}" else "No faltaba ninguno por descargar")
+    } }
+    private fun newChapters(n: Int) = if (n == 1) "1 capítulo" else "$n capítulos"
     fun download(m: Rec, list: List<Rec>) { app.scope.launch { val n = many(m, list); if (n >= 0) tell(if (n > 0) "Capítulos descargados" else "Ya estaban descargados") } }
 
     /** AniList solo se consulta al abrir la app y al terminar un capítulo. */
@@ -236,15 +244,19 @@ class Manga(private val app: Lumbre) {
     fun order(cats: List<String>) = prefs.save("manga", "cats" to j(cats.distinct()))
     fun hideCat(name: String, on: Boolean) { prefs.save("manga", "hidden" to j(hiddenCats().filter { it != name } + if (on) listOf(name) else emptyList())); db.changed("mangas") }
     fun setCat(id: String, name: String, on: Boolean) = db.batch { val m = lista.live(id); if (m != null && (name in m.strs("cats")) != on) db.put("mangas", m.with("cats" to j(m.strs("cats") - name + if (on) listOf(name) else emptyList()))) }
-    /** Esconde mangas sin tener que preparar una categoría: van a la primera oculta, o a una nueva. */
-    fun hide(ids: List<String>) = db.batch {
-        val cat = hiddenCats().firstOrNull() ?: "Ocultos".also { order(cats() + it); hideCat(it, true) }; for (id in ids) setCat(id, cat, true)
+    /** Esconde mangas sin tener que preparar una categoría: van a la primera oculta, o a una nueva. Devuelve los que antes se veían. */
+    fun hide(ids: List<String>): List<String> = db.batch {
+        val l = ids.filter { id -> lista.live(id)?.let(::isHidden) == false }
+        if (l.isNotEmpty()) { val cat = hiddenCats().firstOrNull() ?: "Ocultos".also { order(cats() + it); hideCat(it, true) }; for (id in l) setCat(id, cat, true) }; l
     }
     fun unhide(id: String) = db.batch { val h = hiddenCats(); for (n in lista.live(id)?.strs("cats").orEmpty()) if (n in h) setCat(id, n, false) }
     /** Lo mismo con series del dispositivo. La categoría se guarda en un manga de la lista: el suyo o, si no lo tiene, la propia serie. */
-    fun hideSeries(l: List<Serie>) = db.batch {
-        hide(l.map { s -> here.owner(s.url)?.id ?: mangaId(HERE, s.url).also { id -> if (lista.live(id) == null) lista.follow(s.card().with("id" to j(id), "chapters" to s.details()["chapters"]!!)) } })
+    fun hideSeries(l: List<Serie>): () -> Unit = db.batch {
+        val new = followSeries(l).map { it.id }; val off = hide(l.map { s -> here.owner(s.url)?.id ?: mangaId(HERE, s.url) })
+        ; { db.batch { off.forEach(::unhide); for (id in new) lista.live(id)?.let(::unfollow) } }
     }
+    /** Pone en la lista series del dispositivo que no van ya con un manga. Devuelve las que no estaban. */
+    fun followSeries(l: List<Serie>): List<Rec> = db.batch { l.filter { here.owner(it.url) == null && lista.live(mangaId(HERE, it.url)) == null }.map { s -> lista.follow(s.card().with("id" to j(mangaId(HERE, s.url)), "chapters" to s.details()["chapters"]!!)) } }
     /** Series del dispositivo que no se pueden enseñar ahora. */
     fun hiddenSeries(): Set<String> = db.summaries().filter { it.str("source") == HERE && !shown(it) }.mapNotNullTo(HashSet()) { it.str("url") } + here.pairs().filter { it.sure && !shown(it.manga) }.map { it.serie.url }
     /** Cambia el nombre de una categoría, o la quita si `to` es null. */

@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,7 +46,7 @@ fun Estado.bookMenu(b: Item) {
         if (b.manga == null) Option("dict", "Completar datos por internet") { complete(listOf(b)) } else null,
         Option("palette", "Carátula") { coverMenu("books", b.id, b.title) },
         if (b.manga == null && !isComic(b.format)) Option(if (b.doc) "books" else "note", if (b.doc) "Es un libro: pasar a Libros" else "Es un documento: pasar a Documentos") { task { io { lib.update(b.id, "kind" to j(if (b.doc) "book" else "doc")) }; toast(if (b.doc) "Está en Libros" else "Está en Documentos") } } else null,
-        Option("layers", "Colecciones") { editCollections(b) },
+        Option("layers", "Colecciones") { editCollections(listOf(b)) },
         Option("user", "Modo niños", b.kid) { task { io { lib.update(b.id, "kid" to j(!b.kid)) }; toast(if (b.kid) "Quitado del modo niños" else "Visible en el modo niños") } },
         if (local) Option("save", "Guardar una copia del archivo") { task {
             val f = io { db.file(b.id) } ?: throw Exception("El archivo ya no está en su carpeta")
@@ -60,18 +61,23 @@ fun Estado.bookMenu(b: Item) {
     ))
 }
 
-private fun Estado.editInfo(b: Item) {
+fun Estado.editInfo(b: Item) {
     val fields = listOf("title" to "Título", "author" to "Autor", "series" to "Serie", "seriesPos" to "Número en la serie").zip(listOf(b.title, b.author, b.series, b.pos)) { (k, l), v -> Triple(k, l, mutableStateOf(v)) }
     sheet("Editar datos", dialog = true, actions = { close -> TextButton(close) { Text("Cancelar") }; Main("Guardar") { task { io { lib.update(b.id, *fields.map { (k, _, v) -> k to j(v.value.trim()) }.toTypedArray(), "own" to j(true)) } }; close() } }) {
         for ((_, l, v) in fields) OutlinedTextField(v.value, { v.value = it }, Modifier.fillMaxWidth(), label = { Text(l) })
     }
 }
 
-fun Estado.editCollections(b: Item) = sheet("Colecciones") {
-    val names = remember { items.orEmpty().flatMap { it.cols }.distinct().sortedWith(BY_NAME).toMutableStateList() }; val mine = remember { b.cols.toMutableStateList() }
-    val save = { task { val l = mine.toList(); io { lib.update(b.id, "cols" to j(l)) } } }
-    for (n in names) Toggle(n, n in mine, Modifier.padding(horizontal = 20.dp)) { on -> if (on) mine += n else mine -= n; save() }
-    Line("Nueva colección", Modifier.padding(20.dp, 10.dp)) { task { val n = prompt("Nueva colección", yes = "Crear") ?: return@task; if (n.isEmpty()) return@task; if (n !in names) names += n; if (n !in mine) mine += n; save() } }
+fun Estado.editCollections(l: List<Item>) = sheet(if (l.size == 1) "Colecciones" else "Colecciones de ${l.size} libros") {
+    val names = remember { items.orEmpty().flatMap { it.cols }.distinct().sortedWith(BY_NAME).toMutableStateList() }; val mine = remember { mutableStateMapOf<String, Int>().apply { for (b in l) for (c in b.cols) this[c] = (this[c] ?: 0) + 1 } }
+    val put = { n: String, on: Boolean -> mine[n] = if (on) l.size else 0; task { io { db.batch { for (b in l) db.get("books", b.id)?.let { r -> val c = r.strs("cols"); if ((n in c) != on) lib.update(b.id, "cols" to j(if (on) c + n else c - n)) } } } } }
+    for (n in names) Some(n, mine[n] ?: 0, l.size) { put(n, it) }
+    Line("Nueva colección", Modifier.padding(20.dp, 10.dp)) { task { val n = prompt("Nueva colección", yes = "Crear") ?: return@task; if (n.isEmpty()) return@task; if (n !in names) names += n; put(n, true) } }
+}
+/** Algo que pueden tener todos, algunos (`n` de `of`) o ninguno. */
+@Composable
+fun Some(text: String, n: Int, of: Int, onChange: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().clickable { onChange(n < of) }.padding(20.dp, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Text(text, Modifier.weight(1f)); if (n in 1 until of) Small("$n de $of"); TriStateCheckbox(if (n == 0) ToggleableState.Off else if (n < of) ToggleableState.Indeterminate else ToggleableState.On, null)
 }
 
 /** Citas de un libro, o de todos, de la más antigua a la más nueva. Las marcas de página van aparte. */

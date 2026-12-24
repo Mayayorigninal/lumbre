@@ -96,7 +96,7 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
 - **PC, para igualar a Android 0.6** (sin prisa): documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
-  (`nucleo/Fichas.kt`), leer capítulos sin descargarlos (los registros `online: true` no tienen archivo: ahora no se pueden abrir allí), páginas dobles partidas o giradas, comparar fuentes y,
+  (`nucleo/Fichas.kt`), marcar varios libros o mangas a la vez (`ui/Elegir.kt`), leer capítulos sin descargarlos (los registros `online: true` no tienen archivo: ahora no se pueden abrir allí), páginas dobles partidas o giradas, comparar fuentes y,
   de la 0.5, ocultar un manga desde su ficha (`hide` y `unhide` en `manga/Manga.kt`), conservar `disp` y `nodisp` al cambiar de fuente y al sincronizar
   (`nucleo/Unir.kt`; sin comprobar en `migrate.js`), barra lateral para recorrer listas largas (`ui/Barra.kt`), orden por fecha del archivo y
   al revés (`time` en `SORTS`, `flip` en los ajustes `app`), ordenar descargas y explorador, no tomar por libros los capítulos de Mihon y Kotatsu

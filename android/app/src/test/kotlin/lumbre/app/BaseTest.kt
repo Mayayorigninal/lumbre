@@ -81,6 +81,23 @@ class BaseTest {
         app.manga.unhide("5:/m"); assertEquals(setOf(k.url), app.manga.hiddenSeries()); app.manga.unhide(mangaId(HERE, k.url)); assertTrue(app.manga.hiddenSeries().isEmpty()); here.keep(listOf(s))
         app.manga.unfollow(app.manga.lista.live("5:/m")!!); assertEquals(disp, db.get("books", two)!!.str("manga")); here.forget()
     }
+    @Config(sdk = [28], application = Lumbre::class) @Test fun `ocultar varios se deshace sin perder nada`() {
+        val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val mg = app.manga; val cats = { id: String -> db.get("mangas", id)!!.strs("cats") }
+        for ((id, c) in listOf("7:/a" to listOf("Leyendo"), "7:/b" to emptyList(), "7:/c" to listOf("Secreta"))) db.put("mangas", JsonObject(mapOf("id" to j(id), "source" to j("7"), "url" to j(id.drop(2)), "title" to j(id), "read" to j(listOf("/1")), "cats" to j(c))))
+        mg.hideCat("Secreta", true); val seen = { db.summaries().filter { it.id.startsWith("7:") && mg.shown(it) }.map { it.id }.sorted() }; assertEquals(listOf("7:/a", "7:/b"), seen())
+        // solo cuenta los que se veían: deshacer no debe enseñar el que ya estaba oculto
+        val l = mg.hide(listOf("7:/a", "7:/b", "7:/c")); assertEquals(listOf("7:/a", "7:/b"), l); assertTrue(seen().isEmpty()); assertEquals(listOf("/1"), db.get("mangas", "7:/a")!!.strs("read"))
+        l.forEach(mg::unhide); assertEquals(listOf("Leyendo"), cats("7:/a")); assertTrue(cats("7:/b").isEmpty()); assertEquals(listOf("Secreta"), cats("7:/c")); assertEquals(listOf("7:/a", "7:/b"), seen())
+        // una serie del dispositivo que no estaba en la lista tampoco se queda en ella
+        val dir = Files.createTempDirectory("serie").toFile(); val k = Serie("Kotatsu", "WEB", "Suelta", "", null, listOf(Chapter(File(dir, "c.cbz").apply { writeText("x") }, "c", 1.0, 0))); mg.here.keep(listOf(k)); val back = mg.hideSeries(listOf(k))
+        assertEquals(setOf(k.url), mg.hiddenSeries()); back(); assertTrue(mg.hiddenSeries().isEmpty()); assertNull(mg.lista.live(mangaId(HERE, k.url)))
+        assertEquals(1, mg.followSeries(listOf(k)).size); assertEquals(0, mg.followSeries(listOf(k)).size); mg.hideCat("Secreta", false); for (m in db.live("mangas")) db.tombstone("mangas", m.id); mg.here.forget()
+    }
+    @Test fun `marcar varios`() {
+        val e = lumbre.app.ui.Eleccion(); e.all = listOf(listOf("a"), listOf("b", "c"), listOf("d"), listOf("e")); e.hold(e.all[0]); assertEquals(setOf("a"), e.ids.toSet())
+        e.toggle(e.all[1]); assertEquals(3, e.size); assertTrue(e.has(e.all[1])); e.toggle(e.all[1]); assertEquals(setOf("a"), e.ids.toSet())
+        e.toggle(e.all[1]); e.hold(e.all[3]); assertEquals(setOf("a", "b", "c", "d", "e"), e.ids.toSet()); e.every(); assertTrue(e.none); assertTrue(!e.has(emptyList())); e.every(); assertEquals(5, e.size)
+    }
     @Test fun `anade los libros de muestra sin repetirlos`() {
         val dir = File(System.getProperty("muestras")!!); val p = Ajustes(db); val lib = Biblioteca(ApplicationProvider.getApplicationContext(), db, p); p.saveLocal("linkFiles" to j(false))
         val b = lib.importPath(File(dir, "quijote.epub")); assertEquals(false, b.duplicate); assertNotNull(db.cover(b.book.id)); assertTrue(lib.importPath(File(dir, "quijote.epub")).duplicate)

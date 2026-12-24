@@ -137,6 +137,8 @@ private fun Estado.searchMany(p: EnVarios, list: List<String>) { p.tries.clear()
         // marcado solo lo que no tiene duda: mismo título y no se pierde nada
         t.on = t.found?.let { it.sure && (it.s.top ?: 0.0) >= (t.s.top ?: 0.0) && it.s.gaps <= t.s.gaps } == true }
 } finally { p.job = null } } }
+/** Desde «Mi lista»: los ya marcados. */
+fun Estado.searchOthers(ids: List<String>) { val p = EnVarios(); trail += p; searchMany(p, ids) }
 private fun Estado.moveMany(p: EnVarios, l: List<Intento>) = task {
     if (!confirm("Pasar ${l.size} de fuente", "Se conservan lo leído, las categorías, AniList y lo descargado. Los de la fuente de ahora saldrán de tu lista.", "Pasar")) return@task
     var n = 0; val bad = ArrayList<String>()

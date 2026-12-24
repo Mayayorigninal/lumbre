@@ -24,6 +24,8 @@ class Estado(val app: Lumbre, val scope: CoroutineScope) {
     var here by mutableStateOf<Set<String>>(emptySet()); private set
     var remote by mutableStateOf<Map<String, Long?>>(emptyMap()); private set
     val sheets = mutableStateListOf<Sheet>()
+    /** Lo marcado para hacer algo con todo a la vez (Elegir.kt). */
+    val picked = Eleccion()
     val snack = SnackbarHostState()
     var busy by mutableStateOf<String?>(null)
     /** El libro abierto en el lector. */

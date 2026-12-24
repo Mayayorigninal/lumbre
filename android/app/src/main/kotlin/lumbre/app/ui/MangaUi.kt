@@ -95,7 +95,7 @@ private fun Estado.langs(): Set<String> = prefs.localStr("mangaLangs")?.split(',
 fun Estado.visibleSource(x: Rec) = visible(x)
 private fun Estado.visible(x: Rec) = langs().let { x.str("lang") in it || x.str("lang") == "mul" && "all" in it } && (!x.yes("nsfw") || prefs.local("mangaAdult"))
 private fun up(t: String) = t.replaceFirstChar { it.uppercase() }
-private fun few(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
+fun few(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
 
 @Composable
 fun MangaView(s: Estado) {
@@ -131,14 +131,14 @@ fun Pic(s: Estado, ref: String?, manga: String?, title: String, modifier: Modifi
     if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Text(title, Modifier.padding(8.dp), Color.White, fontSize = 11.5.sp, lineHeight = 14.sp, overflow = TextOverflow.Ellipsis)
 }
 @Composable
-private fun Cell(s: Estado, m: Rec, extra: String?, saved: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = Column(modifier.clickable(onClick = onClick)) {
+private fun Cell(s: Estado, m: Rec, extra: String?, saved: Boolean, modifier: Modifier = Modifier, /** Con qué se marca; sin él, no se puede marcar. */ pick: String? = null, onClick: () -> Unit) = Column(if (pick != null) modifier.pick(s, listOf(pick), onClick) else modifier.clickable(onClick = onClick)) {
     Pic(s, m.str("cover"), if (saved) m.id else null, m.str("title") ?: "", Modifier.fillMaxWidth().aspectRatio(2f / 3), m.long("cov"))
     Text(m.str("title") ?: "", Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
     if (!extra.isNullOrEmpty()) Small(extra, lines = 1, color = if (m.long("fresh") > 0 && saved) pal.amber else pal.mut)
 }
 /** Resúmenes de los mangas seguidos que se pueden enseñar. Se releen solo cuando cambia alguno. */
 @Composable
-private fun mangas(s: Estado): List<Rec>? { val v by s.db.mangas.collectAsState(); s.prefs.version.intValue; return produceState<List<Rec>?>(null, v, s.app.hiddenOpen) { value = withContext(Dispatchers.IO) { s.db.summaries().filter(s.manga::shown) } }.value }
+fun mangas(s: Estado): List<Rec>? { val v by s.db.mangas.collectAsState(); s.prefs.version.intValue; return produceState<List<Rec>?>(null, v, s.app.hiddenOpen) { value = withContext(Dispatchers.IO) { s.db.summaries().filter(s.manga::shown) } }.value }
 fun Estado.openManga(m: Rec) { trail += EnManga(if (m.id.isEmpty()) m.with("id" to j(mangaId(m.str("source")!!, m.str("url")!!))) else m) }
 private fun LazyGridScope.wide(content: @Composable () -> Unit) = item(span = { GridItemSpan(maxLineSpan) }) { content() }
 @Composable private fun Grid(label: (Int) -> String? = { null }, content: LazyGridScope.() -> Unit) = QuickGrid(label) { st -> LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(14.dp, 6.dp, 14.dp, bottom().calculateBottomPadding()), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content) }
@@ -174,6 +174,7 @@ private fun ListTab(s: Estado) {
     // al buscar por título se mira en toda la lista; las ocultas nunca salen en «Todos»
     val list = remember(all, q, cat, hidden) { all.filter { m -> q in fold(m.str("title") ?: "") && (q.isNotEmpty() || when (cat) { null -> !mg.isHidden(m); NONE -> m.strs("cats").isEmpty(); else -> cat in m.strs("cats") }) }.sortedWith(compareByDescending<Rec> { it.long("fresh") > 0 }.thenBy(BY_NAME) { it.str("title") ?: "" }) }
     val pick = { id: String? -> s.prefs.saveLocal("mangaCat" to (if (id == null) JsonNull else j(id))) }
+    val each = remember(list) { list.map { listOf(it.id) } }; SideEffect { s.picked.all = each }
     Grid({ i -> list.getOrNull(i - 1)?.let { if (it.long("fresh") > 0) "Con novedades" else letterOf(it.str("title") ?: "") } }) {
         wide { Column {
             Chips { Chip("Buscar capítulos nuevos", icon = "sync") { mg.refreshAll() }; Chip("Avisos") { s.autoSheet() }; Chip("AniList") { s.aniSheet() }; Chip("Copia de Mihon o Kotatsu") { s.pickMihon() }; Chip("Cambiar de fuente") { s.trail += EnVarios() }; if (!hasCats) Chip("Categorías") { s.catsSheet() } }
@@ -185,8 +186,9 @@ private fun ListTab(s: Estado) {
                 Chip("Organizar") { s.catsSheet() }
             }
             if (list.isEmpty()) Text(if (q.isNotEmpty()) "Sin resultados" else if (cat != null) "Esta categoría está vacía. Añade mangas desde «Organizar» o desde la ficha de cada uno." else "Todos tus mangas están en categorías ocultas.", Modifier.padding(18.dp, 40.dp), pal.mut)
+            if (list.isEmpty() && q.isNotEmpty() && hidden.isNotEmpty() && !s.app.hiddenOpen) Line("Mirar también en las ocultas", Modifier.padding(horizontal = 18.dp)) { s.task { s.unlock() } }
         } }
-        items(list, { it.id }) { m -> Cell(s, m, m.long("fresh").toInt().let { if (it > 0) few(it, "nuevo", "nuevos") else m.str("sourceName") }, true) { s.openManga(m) } }
+        items(list, { it.id }) { m -> Cell(s, m, m.long("fresh").toInt().let { if (it > 0) few(it, "nuevo", "nuevos") else (if (mg.isHidden(m)) "Oculto · " else "") + (m.str("sourceName") ?: "") }, true, pick = m.id) { s.openManga(m) } }
     }
 }
 
@@ -205,9 +207,10 @@ private fun HereTab(s: Estado) {
     // lo oculto tampoco se enseña aquí
     val off by produceState<Set<String>?>(null, l, v, s.prefs.version.intValue, s.app.hiddenOpen) { value = withContext(Dispatchers.IO) { s.manga.hiddenSeries() } }; val no = off ?: return
     val list = remember(l, q, no) { l.filter { q in fold(it.title) && it.url !in no } }
+    val each = remember(list) { list.map { listOf(it.url) } }; SideEffect { s.picked.all = each }
     Grid({ i -> list.getOrNull(i - 1)?.let { letterOf(it.title) } }) {
         wide { Column { Chips { Chip("Volver a buscar", icon = "sync") { again() }; if (list.isNotEmpty()) Chip("Ocultar series", icon = "lock") { s.hideSheet(l.filter { it.url !in no }) } }; Small("Se leen donde están: Lumbre no los copia ni los borra. Lo que leas aquí no se marca en la otra app.", Modifier.padding(6.dp, 4.dp)); if (l.none { it.app == "Kotatsu" }) Small("¿Falta lo de Kotatsu? $KOTATSU_HIDDEN", Modifier.padding(6.dp, 4.dp)) } }
-        items(list, { it.url }) { x -> val p = by[x.url]; Cell(s, remember(x) { x.card() }, "${if (p == null) x.app else if (p.sure) "En tu lista" else "¿Está en tu lista?"} · ${few(x.chapters.size, "capítulo", "capítulos")}", false) { s.openManga(if (p?.sure == true) p.manga else x.card()) } }
+        items(list, { it.url }) { x -> val p = by[x.url]; Cell(s, remember(x) { x.card() }, "${if (p == null) x.app else if (p.sure) "En tu lista" else "¿Está en tu lista?"} · ${few(x.chapters.size, "capítulo", "capítulos")}", false, pick = x.url) { s.openManga(if (p?.sure == true) p.manga else x.card()) } }
     }
 }
 
@@ -279,6 +282,7 @@ private fun SourcesTab(s: Estado) {
 private fun SourceScreen(s: Estado, p: EnFuente) {
     LaunchedEffect(p) { if (p.items.isEmpty() && p.error == null) p.load() }
     val used = changes(p.filters.orEmpty()).size; val back = { if (p.query.isNotEmpty() || changes(p.filters.orEmpty()).isNotEmpty()) "search" else "popular" }
+    val saved = mangas(s); val mine = remember(saved) { saved.orEmpty().mapTo(HashSet()) { it.id } }; SideEffect { s.picked.all = p.items.map { listOf(it.str("url") ?: "") } }
     Grid {
         wide { Column {
             Finder("Buscar en ${p.title}", p.query) { p.query = it; p.again(back()) }
@@ -288,7 +292,7 @@ private fun SourceScreen(s: Estado, p: EnFuente) {
                 if (p.source.yes("config")) Chip("Ajustes") { s.prefSheet(p.source) { p.filters = null; p.again(back()) } }
             }
         } }
-        items(p.items, { it.str("url") ?: "" }) { m -> Cell(s, m, null, false) { s.openManga(m) } }
+        items(p.items, { it.str("url") ?: "" }) { m -> Cell(s, m, "En tu lista".takeIf { mangaId(m.str("source")!!, m.str("url")!!) in mine }, false, pick = m.str("url")) { s.openManga(m) } }
         // al llegar aquí se pide la página siguiente
         wide { val e = p.error; if (e != null) Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) { Text(e, color = pal.bad); Line("Reintentar") { p.load() } } else if (p.more) { LaunchedEffect(p.items.size, p.mode) { p.load() }; Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator() } } else if (p.items.isEmpty()) Text("Sin resultados", Modifier.padding(24.dp), pal.mut) }
     }
@@ -336,12 +340,11 @@ private fun Estado.joinSheet(m: Rec) = task {
         LazyColumn { items(all.filter { f in fold(it.str("title") ?: "") }, { it.id }) { t -> Column(Modifier.fillMaxWidth().clickable { close(); joinTo(t.id, x, true) }.padding(vertical = 10.dp)) { Text(t.str("title") ?: ""); Small(t.str("sourceName") ?: "", lines = 1) } } }
     } }
 }
-private const val HIDDEN = "Oculto. Para verlo, pulsa «Ocultas» en «Mi lista»; en «Organizar» puedes ponerle un PIN."
 /** Esconder varias series del dispositivo de una vez. */
 private fun Estado.hideSheet(l: List<Serie>) {
     val on = mutableStateMapOf<String, Boolean>(); val q = mutableStateOf("")
     sheet("Ocultar series", lazy = true, actions = { close -> val pick = l.filter { on[it.url] == true }
-        Main(if (pick.isEmpty()) "Ocultar" else "Ocultar (${pick.size})", enabled = pick.isNotEmpty()) { close(); task { io { manga.hideSeries(pick) }; toast(HIDDEN) } }
+        Main(if (pick.isEmpty()) "Ocultar" else "Ocultar (${pick.size})", enabled = pick.isNotEmpty()) { close(); hideMangas { manga.hideSeries(pick) } }
     }) { Column(Modifier.padding(horizontal = 20.dp)) {
         Small("Dejarán de verse en Lumbre. Sus archivos no se tocan: la otra app los sigue enseñando."); OutlinedTextField(q.value, { q.value = it }, Modifier.fillMaxWidth(), placeholder = { Text("Buscar") }, singleLine = true); val f = fold(q.value); val see = l.filter { f in fold(it.title) }; val every = see.isNotEmpty() && see.all { on[it.url] == true }
         LazyColumn {
@@ -407,13 +410,15 @@ private fun MangaScreen(s: Estado, p: EnManga) {
                     if (mg.ani.account()?.yes("token") == true) Chip(if ((m["track"] as? JsonObject)?.yes("id") == true) "En AniList" else "Enlazar AniList") { s.aniLink(m) }
                     if (own.isNotEmpty()) Chip("Del dispositivo: ${own.size}", icon = "folder") { s.ownSheet(m, pairs.filter { it.sure }.map { it.serie }, own.values.toSet()) }
                     if (mg.mode == "picked" && !local) Chip(if (m.yes("auto")) "Vigilado" else "Vigilar", m.yes("auto"), "clock") { s.task { s.io { mg.put(m.id, "auto" to j(!m.yes("auto"))) }; if (!m.yes("auto")) s.askNotify() } }
-                    Chip(if (shownCats.isNotEmpty()) "Categorías: ${shownCats.joinToString(", ")}" else "Categorías") { s.mangaCats(m) }; Chip("Cambiar de fuente") { s.trail += EnComparar(m) }
+                    Chip(if (shownCats.isNotEmpty()) "Categorías: ${shownCats.joinToString(", ")}" else "Categorías") { s.mangaCats(listOf(m)) }; Chip("Cambiar de fuente") { s.trail += EnComparar(m) }
                 }
             }
             if (local || followed) Row { val off = rec?.let(mg::isHidden) == true; Chip(if (off) "Dejar de ocultar" else "Ocultar", icon = "lock") { s.task {
                 if (off) { s.io { mg.unhide(m.id) }; s.toast("Ya se ve en tu lista"); return@task }
-                s.io { if (local) mg.here.series().firstOrNull { it.url == m.str("url") }?.let { mg.hideSeries(listOf(it)) } else mg.hide(listOf(m.id)) }
-                if (!s.app.hiddenOpen && s.trail.lastOrNull() is EnManga) s.trail.removeAt(s.trail.lastIndex); s.toast(HIDDEN)
+                // se pregunta: con dos toques seguidos en la lista, el segundo podía caer aquí y el manga «desaparecía»
+                if (!s.confirm("Ocultar", "«${m.str("title")}» dejará de verse en tu lista, también al buscar. No se borra: lo encontrarás en «Ocultas», dentro de «Mi lista».", "Ocultar")) return@task
+                s.hideMangas { val x = if (local) mg.here.series().firstOrNull { it.url == m.str("url") } else null; if (x != null) mg.hideSeries(listOf(x)) else { val l = mg.hide(listOf(m.id)); { l.forEach(mg::unhide) } } }.join()
+                if (!s.app.hiddenOpen && s.trail.lastOrNull() is EnManga) s.trail.removeAt(s.trail.lastIndex)
             } } }
             if (followed && m.str("source") in mg.extNews.oldSources) Surface(color = pal.card, shape = MaterialTheme.shapes.medium) { Column(Modifier.fillMaxWidth().padding(14.dp, 10.dp), Arrangement.spacedBy(6.dp)) {
                 Text("Nadie mantiene ya esta fuente", fontWeight = FontWeight.SemiBold); Small("Su repositorio ha retirado la extensión de «${m.str("sourceName")}». Puede seguir funcionando un tiempo, pero cuando la web cambie dejará de cargar."); Line("Cambiar de fuente") { s.trail += EnComparar(m) }
