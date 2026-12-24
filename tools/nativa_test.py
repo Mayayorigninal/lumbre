@@ -1042,7 +1042,7 @@ def records(seed):
     by = {b['name']: b for b in rec('books')}
     ok(by['Fahrenheit 451 - Ray Bradbury.epub']['author'] == 'Ray Bradbury' and by['a.epub']['author'] == 'Terry Pratchett', 'autores de verdad', [(b['name'], b['author']) for b in by.values()])
     section('Documentos'); ok(see('Recibo de la luz', 10), 'el recibo está en Documentos', seen()); ok(not see('Discworld', 2), 'y los libros no'); shot('110-documentos')
-    at = see('Recibo de la luz'); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('111-menu'); tap('Es un libro'); time.sleep(2)
+    at = see('Recibo de la luz'); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('111-menu'); pick_chip('Más'); tap('Es un libro'); time.sleep(2)
     section('Libros'); at = None
     for _ in range(5):
         if see('Recibo de la luz', 2): at = True; break
@@ -1064,7 +1064,7 @@ def records(seed):
         if see('Usar esta página como carátula', 1): break
         sh('input swipe 540 1900 540 1200 250'); time.sleep(.8)
     tap('Usar esta página como carátula'); ok(until(lambda: rec('books', lambda r: r['id'] == i)[0].get('cov'), 10), 'usa la página como carátula', seen()); print('     ', was, '->', cover()); back(); time.sleep(1)
-    section('Leyendo ahora'); at = see('comic', 10); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('117-caratula'); tap('Carátula', exact=True); tap('Volver a la original'); time.sleep(2)
+    section('Leyendo ahora'); at = see('comic', 10); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); pick_chip('Más'); shot('117-caratula'); tap('Carátula', exact=True); tap('Volver a la original'); time.sleep(2)
     ok(rec('books', lambda r: r['id'] == i)[0].get('cov') == 0, 'y vuelve a la original'); shot('118-original')
 
 
@@ -1122,6 +1122,68 @@ def closed_app():
             break
     ok('La espada de papel' in note and 'Capítulo 4' in note, 'avisa de un capítulo nuevo con la app cerrada', note or sh(f'dumpsys jobscheduler | grep -A25 {PKG} | head -60', check=False))
     sh(f'am start -W -n {PKG}/.MainActivity')
+
+
+def choose(seed):
+    """Seleccionar varios mangas y varios libros, y que nada desaparezca de la lista sin querer."""
+    seen = lambda: [t for t, *_ in screen()][:40]
+    hold = lambda name: (lambda at: (sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'), time.sleep(1.2)))(see(name, 15))
+    mangas = lambda: {m['title']: m for m in rec('mangas')}
+    adb('reverse', 'tcp:8099', 'tcp:8099')
+    section('Manga'); at = see('La espada de papel', 20); tap('La espada de papel'); see('Capítulo 3', 40); hide = see('Ocultar', 10, True); shot('130-ficha'); back(); time.sleep(1)
+    # mantener pulsado, ver que no pasa nada y volver a tocar: el segundo toque caía en «Ocultar», ya en la ficha
+    sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900; sleep .6; input tap {hide[0]} {hide[1]}'); time.sleep(2); shot('131-mantener')
+    ok(not mangas()['La espada de papel'].get('cats'), 'mantener pulsado y volver a tocar no oculta el manga', (mangas()['La espada de papel'].get('cats'), seen()))
+    for _ in range(3):
+        if see('Menú', 2, True) and not see('seleccionado', 1): break
+        back()
+    sh(f'input tap {at[0]} {at[1]}; sleep .5; input tap {hide[0]} {hide[1]}'); time.sleep(2); shot('132-dos-toques')
+    ok(not mangas()['La espada de papel'].get('cats'), 'ni tampoco dos toques seguidos', (mangas()['La espada de papel'].get('cats'), seen()))
+    if see('Cancelar', 2, True): tap('Cancelar', exact=True)
+    for _ in range(3):
+        if see('Menú', 2, True): break
+        back()
+    # varios desde una fuente
+    tab('Fuentes'); tap('Fuente de prueba'); see('Otra historia', 30); hold('Otra historia'); ok(see('1 seleccionado', 5), 'en una fuente se selecciona', seen())
+    tap('Otros casos'); ok(see('2 seleccionados', 5), 'y se suman con un toque', seen()); shot('133-fuente'); pick_chip('Seguir')
+    ok(until(lambda: len(mangas()) == 3 and all(m.get('chapters') for m in mangas().values()), 40), 'se siguen a la vez y traen sus capítulos', {k: len(m.get('chapters') or []) for k, m in mangas().items()}); back()
+    # categorías de varios
+    tab('Mi lista'); hold('Otra historia'); ok(see('1 seleccionado', 5), 'en la lista se selecciona sin entrar', seen()); tap('Otros casos'); shot('134-lista'); pick_chip('Categorías'); tap('Nueva categoría'); sh("input text 'Pendientes'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2); shot('135-categorias')
+    ok(sorted(k for k, m in mangas().items() if m.get('cats') == ['Pendientes']) == ['Otra historia', 'Otros casos'], 'dos mangas a una categoría de una vez', {k: m.get('cats') for k, m in mangas().items()})
+    tap('Cerrar', exact=True)
+    if not see('seleccionado', 2): hold('Otra historia'); tap('Otros casos')
+    # ocultar, deshacer, y encontrar lo oculto
+    pick_chip('Ocultar'); ok(see('Deshacer', 5), 'al ocultar se puede deshacer', seen()); shot('136-ocultos'); ok(not see('Otra historia', 1), 'y dejan de verse', seen()); tap('Deshacer', exact=True); time.sleep(2)
+    ok(see('Otra historia', 5) and mangas()['Otra historia']['cats'] == ['Pendientes'], 'deshacer los devuelve como estaban', {k: m.get('cats') for k, m in mangas().items()})
+    hold('Otra historia'); pick_chip('Ocultar'); time.sleep(6); tap('Buscar', exact=True); sh("input text 'historia'"); time.sleep(2); shot('137-buscar')
+    ok(see('Mirar también en las ocultas', 5), 'el buscador dice dónde puede estar', seen()); tap('Mirar también en las ocultas'); ok(see('Otra historia', 5), 'y lo encuentra', seen()); shot('138-encontrado')
+    hold('Otra historia'); pick_chip('Dejar de ocultar'); time.sleep(2); ok(mangas()['Otra historia']['cats'] == ['Pendientes'], 'vuelve a la lista', mangas()['Otra historia']['cats']); back(); back()
+    for _ in range(3):
+        if see('Menú', 2, True): break
+        back()
+    # libros
+    by = lambda: {b['title']: b for b in rec('books', lambda b: not b.get('manga'))}
+    section('Libros'); time.sleep(1); shot('139-libros'); names = [t for t, *_ in screen() if t in by()][:2]; print('     ', names)
+    hold(names[0]); tap(names[1], exact=True); ok(see('2 seleccionados', 5), 'los libros se seleccionan', seen()); shot('140-libros')
+    pick_chip('Serie'); time.sleep(1); shot('141-serie'); tap('Serie nueva'); sh("input text 'Mi serie'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2)
+    ok(all(by()[n].get('series') == 'Mi serie' for n in names), 'dos libros a una serie nueva', [by()[n].get('series') for n in names])
+    hold(names[0]); tap(names[1], exact=True); pick_chip('Autor'); time.sleep(1); sh('input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do input keyevent 67; done'); sh("input text 'Ana Ruiz'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2)
+    ok(all(by()[n].get('author') == 'Ana Ruiz' for n in names), 'el autor de los dos a la vez', [by()[n].get('author') for n in names])
+    section('Series'); time.sleep(1); hold('Mi serie'); ok(see('2 seleccionados', 5), 'una serie entera se selecciona', seen()); shot('142-series'); pick_chip('Papelera'); time.sleep(1)
+    ok(all(by()[n].get('trash') for n in names), 'a la papelera juntos'); tap('Deshacer', exact=True); time.sleep(2); ok(not any(by()[n].get('trash') for n in names), 'y se deshace')
+    hold('Mi serie'); sh('input keyevent 4'); time.sleep(1); ok(not see('seleccionado', 1) and see('Mi serie', 2), 'atrás quita la selección sin salir', seen())
+
+
+def pick_chip(name):
+    """Un botón de la barra de selección, que se desliza."""
+    for _ in range(6):
+        at = [(x, y) for t, x, y in screen() if t == name and 0 < x < 1080]
+        if at:
+            sh(f'input tap {at[-1][0]} {at[-1][1]}'); time.sleep(1.2)
+            return
+        y = [y for t, _, y in screen() if 'seleccionado' in t][-1] + 130
+        sh(f'input swipe 900 {y} 300 {y} 300'); time.sleep(1)
+    raise RuntimeError(f'no está el botón «{name}»: {[t for t, *_ in screen()][-20:]}')
 
 
 def step(f, *a):
@@ -1201,6 +1263,8 @@ def main():
             step(usual, seed)
         elif PART == 'extensiones':
             step(extensions, seed)
+        elif PART == 'seleccion':
+            step(choose, seed)
         elif PART == 'fichas':
             step(records, seed)
         else:
