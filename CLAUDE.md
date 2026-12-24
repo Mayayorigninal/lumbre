@@ -96,6 +96,9 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 - **Idea investigada el 2026-12-24, sin decidir y sin empezar:** ayuda para elegir extensiones. No existe un top fiable de extensiones, solo de webs, y enlazar uno de fábrica
   rompería la regla de no sugerir fuentes (Mihon tampoco lo hace). Propuesto: un enlace que ponga cada usuario en Ajustes, vacío de fábrica, y ordenar las fuentes instaladas
   por lo que se usan, tardan y fallan, medido solo en el dispositivo.
+- **Pedido por el usuario el 2026-12-24, sin empezar (Android, próxima versión):** elegir cómo se ve «Mi lista» de manga, con las mismas vistas que los libros (`VIEWS`:
+  completa, breve, miniaturas y cuadrícula); hoy solo hay cuadrícula (`Cell` y `Grid` en `ui/MangaUi.kt`). En la misma hoja que el orden (`mangaOrder`), con ajuste propio, aparte del de los libros.
+  Mantener la selección (`pick`), la barra lateral y el orden en las cuatro.
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
 - **PC, para igualar a Android 0.6** (sin prisa): documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
