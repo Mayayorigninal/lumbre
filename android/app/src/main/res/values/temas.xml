@@ -1,0 +1,7 @@
+<resources>
+    <color name="icono">#204F5E</color>
+    <style name="Base" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <style name="Lumbre" parent="Base" />
+</resources>

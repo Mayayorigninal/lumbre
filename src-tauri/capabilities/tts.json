@@ -1,0 +1,7 @@
+{
+  "identifier": "tts",
+  "description": "Lectura en voz alta con la voz del sistema",
+  "windows": ["main"],
+  "platforms": ["android", "linux"],
+  "permissions": ["tts:default"]
+}

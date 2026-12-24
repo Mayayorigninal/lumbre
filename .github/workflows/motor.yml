@@ -1,0 +1,30 @@
+# Compila el motor de manga de Android con el código de Mihon. Lo usan los otros flujos.
+# Solo se vuelve a compilar cuando cambia algo de src-tauri/mihon/{motor,prueba,compilar.sh}.
+name: Motor de manga
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  motor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: listo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: motor-listo
+          key: motor-${{ hashFiles('src-tauri/mihon/motor/**', 'src-tauri/mihon/prueba/**', 'src-tauri/mihon/compilar.sh') }}
+      - if: steps.listo.outputs.cache-hit != 'true'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: 21 }
+      - if: steps.listo.outputs.cache-hit != 'true'
+        run: |
+          bash src-tauri/mihon/compilar.sh "$RUNNER_TEMP/motor"
+          mkdir -p motor-listo
+          cp src-tauri/mihon/android/src/main/assets/motor.apk "$RUNNER_TEMP"/motor/prueba*.apk motor-listo/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: motor, path: motor-listo/motor.apk, if-no-files-found: error, retention-days: 3 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: extension-prueba, path: 'motor-listo/prueba*.apk', if-no-files-found: error, retention-days: 3 }

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' blob: data:; frame-src 'self' blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<title>Lumbre</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+#reader,#reader .page,foliate-view{position:absolute;inset:0;display:block}
+#reader.dark foliate-view{--overlayer-highlight-opacity:.42}
+#reader.fx.dark.tint foliate-view{mix-blend-mode:screen}#reader.fx.dark.tint foliate-view::part(filter){filter:invert(1) hue-rotate(180deg)}
+#reader.fx.light.tint foliate-view{mix-blend-mode:multiply}
+#pages{position:absolute;inset:0;overflow:auto;background:var(--bg);color:var(--fg);font:15px system-ui}#pages[hidden]{display:none}#pages button{background:none;border:0;padding:0;font:inherit;color:inherit}#pages .mut{color:var(--mut)}#pages .sm{font-size:13px}
+#pages .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}#pages .thumbs button{aspect-ratio:3/4;background:#fff;position:relative;overflow:hidden;border:1px solid var(--line)}#pages .thumbs img{width:100%;height:100%;object-fit:contain;display:block}#pages .thumbs em{position:absolute;right:0;bottom:0;background:#000b;color:#fff;font-style:normal;font-size:11px;padding:2px 6px}#pages .thumbs .on{outline:3px solid var(--amber)}#pages .thumbs i{position:absolute;top:0;right:8px;width:12px;height:18px;background:var(--amber)}
+#pages .strips section{padding:10px 0 14px;border-bottom:1px solid var(--line)}#pages .strips h3{display:flex;justify-content:space-between;gap:12px;font-size:14px;padding:0 14px 8px;margin:0}#pages .strips h3 span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#pages .strips h3 .mut{flex:none;font-weight:400}
+#pages .reel{overflow-x:auto;overflow-y:hidden;margin:0 14px;box-sizing:content-box;padding-bottom:12px}#pages .strip{position:relative;overflow:hidden}#pages .strip iframe{border:0;transform-origin:0 0;pointer-events:none;display:block}
+#pages .strip button{position:absolute;top:0;bottom:0;border:1px solid var(--line);border-left-width:3px}#pages .strip button.on{outline:3px solid var(--amber);outline-offset:-3px}#pages .strip em{position:absolute;right:0;bottom:0;background:#000b;color:#fff;font-style:normal;font-size:11px;padding:2px 6px}
+</style>
+<!-- Todo lo que hace falta siempre, pedido de una vez: si no, cada archivo espera al que lo importa y en un teléfono lento se nota -->
+<link rel="modulepreload" href="js/compat.js">
+<link rel="modulepreload" href="js/formats.js">
+<link rel="modulepreload" href="js/prefs.js">
+<link rel="modulepreload" href="js/themes.js">
+<link rel="modulepreload" href="js/reader/state.js">
+<link rel="modulepreload" href="js/reader/highlights.js">
+<link rel="modulepreload" href="js/reader/tts.js">
+<link rel="modulepreload" href="js/reader/strips.js">
+<link rel="modulepreload" href="js/convert.js">
+<link rel="modulepreload" href="js/db.js">
+<link rel="modulepreload" href="js/config.js">
+<link rel="modulepreload" href="js/platform.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="vendor/foliate-js/view.js">
+<link rel="modulepreload" href="vendor/foliate-js/comic-book.js">
+<link rel="modulepreload" href="vendor/foliate-js/overlayer.js">
+<link rel="modulepreload" href="vendor/foliate-js/epubcfi.js">
+<link rel="modulepreload" href="vendor/foliate-js/progress.js">
+<link rel="modulepreload" href="vendor/foliate-js/text-walker.js">
+<link rel="modulepreload" href="vendor/fflate.js">
+<link rel="modulepreload" href="vendor/foliate-js/paginator.js">
+<script type="module" src="js/nativa.js"></script>
+</head>
+<body><div id="reader"><div class="page"></div></div><div id="pages" hidden></div></body>
+</html>

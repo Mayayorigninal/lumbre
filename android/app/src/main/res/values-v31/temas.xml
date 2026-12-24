@@ -1,0 +1,5 @@
+<resources>
+    <style name="Lumbre" parent="Base">
+        <item name="android:windowSplashScreenBackground">@color/icono</item>
+    </style>
+</resources>

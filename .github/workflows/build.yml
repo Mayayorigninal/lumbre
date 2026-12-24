@@ -1,0 +1,80 @@
+name: Instaladores
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  escritorio:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis }
+          - { nombre: windows-arm64, os: windows-latest, target: aarch64-pc-windows-msvc, bundles: nsis }
+          - { nombre: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'deb,rpm,appimage' }
+          - { nombre: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, bundles: 'deb,rpm,appimage' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev patchelf xdg-utils libspeechd-dev libclang-dev libayatana-appindicator3-dev
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - run: npm install -g @tauri-apps/cli@2
+      - run: tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lumbre-${{ matrix.nombre }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.rpm
+            src-tauri/target/${{ matrix.target }}/release/bundle/**/*.AppImage
+
+  motor:
+    uses: ./.github/workflows/motor.yml
+
+  android:
+    needs: motor
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: motor, path: src-tauri/mihon/android/src/main/assets }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - run: npm install -g @tauri-apps/cli@2
+      - name: Compilar
+        run: |
+          export NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          tauri android init --ci
+          tauri icon app-icon.png
+          tauri android build --apk --split-per-abi --target aarch64 armv7
+      - name: Firmar
+        run: |
+          # con una clave de un solo uso: se instala, pero no actualiza a otra. Los de verdad se firman en local (tools/firmar.py)
+          export PASS="$(openssl rand -hex 16)"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/k.jks" -alias lumbre -keyalg RSA -keysize 3072 -validity 10000 -dname CN=Lumbre -storepass "$PASS" -keypass "$PASS"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          mkdir -p apk
+          find src-tauri/gen/android -name '*-unsigned.apk' | while read -r f; do
+            out="apk/Lumbre-$(basename "$f" -release-unsigned.apk | sed 's/^app-//').apk"
+            "$BT/zipalign" -f -p 4 "$f" /tmp/a.apk
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/k.jks" --ks-pass env:PASS --out "$out" /tmp/a.apk
+            "$BT/apksigner" verify --print-certs "$out" | grep 'SHA-256'
+          done
+          rm -f "$RUNNER_TEMP/k.jks"; ls -la apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: lumbre-android, path: apk/*.apk, if-no-files-found: error }

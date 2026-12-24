@@ -1,0 +1,57 @@
+# App nativa de Android (carpeta android/). Primero el núcleo, comparado con el JavaScript del PC.
+name: Android nativo
+on:
+  workflow_dispatch:
+  push:
+    paths: [android/**, tools/paridad.mjs, tools/nativa.mjs, app/js/config.js, app/js/ui.js, .github/workflows/nativa.yml, app/js/sync/engine.js, app/js/manga/schedule.js, app/js/manga/migrate.js]
+permissions:
+  contents: read
+env:
+  TZ: Europe/Madrid
+jobs:
+  nucleo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with: { gradle-version: '8.14.3' }
+      - run: node tools/paridad.mjs android/paridad.json && node tools/nativa.mjs && git diff --exit-code android
+      - run: python3 tools/make_samples.py
+      - run: |
+          nohup python3 tools/dev.py 1520 > dev.log 2>&1 &
+          sleep 2
+          cd android && DAV=http://127.0.0.1:1521 gradle --console=plain :nucleo:test
+  motor:
+    uses: ./.github/workflows/motor.yml
+  app:
+    needs: motor
+    strategy:
+      fail-fast: false
+      matrix:
+        tarea: [testDebugUnitTest, assembleRelease]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with: { gradle-version: '8.14.3', cache-read-only: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: motor, path: src-tauri/mihon/android/src/main/assets }
+      - run: python3 tools/make_samples.py
+      - run: cd android && gradle --console=plain :app:${{ matrix.tarea }}
+      - if: matrix.tarea == 'assembleRelease'
+        run: ls -la android/app/build/outputs/apk/release
+      - if: matrix.tarea == 'assembleRelease'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: nativa-prueba, path: android/app/build/outputs/apk/release/*.apk, if-no-files-found: error, retention-days: 7 }
+      - name: Mapa de nombres, para leer los cierres
+        if: matrix.tarea == 'assembleRelease'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: mapa-r8, path: android/app/build/outputs/mapping/release/mapping.txt, if-no-files-found: ignore }

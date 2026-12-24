@@ -1,0 +1,51 @@
+# Prueba de verdad el motor de manga del ordenador (src-tauri/src/motor.rs): descarga, encendido, uso, apagado y cierre de golpe.
+name: Motor de manga en el ordenador
+on:
+  workflow_dispatch:
+  push:
+    paths: [src-tauri/src/motor.rs, tests/suwayomi-real.mjs, .github/workflows/motor-pc.yml]
+permissions:
+  contents: read
+jobs:
+  motor:
+    uses: ./.github/workflows/motor.yml
+  clave:
+    needs: motor
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.k.outputs.key }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: extension-prueba, path: extension }
+      - id: k
+        run: |
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          echo "key=$("$BT/apksigner" verify --print-certs extension/prueba.apk | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)" >> "$GITHUB_OUTPUT"
+  probar:
+    needs: clave
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm, ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: extension-prueba, path: extension }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libspeechd-dev libclang-dev libayatana-appindicator3-dev
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib --no-run
+      - run: |
+          (python tools/manga_repo.py extension/prueba.apk "${{ needs.clave.outputs.key }}" || python3 tools/manga_repo.py extension/prueba.apk "${{ needs.clave.outputs.key }}") > repo.log 2>&1 &
+          export MOTOR_DIR="$PWD/Mis cosas/motor"
+          cargo test --manifest-path src-tauri/Cargo.toml --lib -- motor
+          cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture --exact motor::tests::de_verdad || { tail -60 "$MOTOR_DIR/motor.log"; exit 1; }
+          du -sh "$MOTOR_DIR"/*

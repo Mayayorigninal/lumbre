@@ -1,0 +1,7 @@
+<!-- La llama y el libro de app-icon.png, dentro de la zona que ningún fabricante recorta -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="1580" android:viewportHeight="1580">
+    <group android:translateX="278" android:translateY="266">
+        <path android:fillColor="#F5A33C" android:pathData="M524,168C560,310 677,350 677,470C677,560 605,625 512,625C420,625 348,560 348,473C348,400 390,370 412,313C425,345 440,367 465,377C472,310 478,230 524,168Z" />
+        <path android:fillColor="#FAF6EB" android:pathData="M184,625C300,613 420,635 497,705V881C415,825 300,808 184,821ZM841,625C725,613 605,635 528,705V881C610,825 725,808 841,821Z" />
+    </group>
+</vector>

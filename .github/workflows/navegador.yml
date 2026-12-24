@@ -1,0 +1,30 @@
+# Las pruebas en Chrome 113, como el WebView de un Android 14 sin actualizar, y en el Chrome actual.
+name: Prueba en navegadores
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['113.0.5672.63', actual]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Probar
+        run: |
+          CHROME=google-chrome
+          if [ "${{ matrix.version }}" != actual ]; then
+            curl -fsSL -o c.zip "https://storage.googleapis.com/chrome-for-testing-public/${{ matrix.version }}/linux64/chrome-linux64.zip"
+            unzip -q c.zip; CHROME=$PWD/chrome-linux64/chrome
+          fi
+          sudo apt-get install -y --no-install-recommends fp-utils > /dev/null
+          python3 tools/make_samples.py
+          python3 tools/dev.py & sleep 2
+          python3 tools/browser_test.py "$CHROME" capturas
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: 'capturas-${{ matrix.version }}', path: capturas }

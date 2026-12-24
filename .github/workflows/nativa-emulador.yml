@@ -1,0 +1,81 @@
+# Instala la app nativa encima de la 0.3 en un emulador: traslado de datos, lectura, manga y mediciones de las dos.
+name: Android nativo en emulador
+on:
+  workflow_dispatch:
+    inputs:
+      partes: { description: 'Solo estas, separadas por espacios (traslado lectura formatos manga novedades nube giros enlinea rotos extensiones fichas comunes antiguo). Vacío: todas', default: '' }
+permissions:
+  contents: read
+  actions: read
+jobs:
+  partes:
+    runs-on: ubuntu-latest
+    outputs: { lista: '${{ steps.x.outputs.lista }}' }
+    steps:
+      - id: x
+        env: { PARTES: '${{ inputs.partes }}' }
+        run: echo "lista=$(jq -cn --arg p "${PARTES:-traslado lectura formatos manga novedades nube giros enlinea rotos extensiones fichas comunes antiguo}" '$p | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+  emulador:
+    needs: partes
+    name: ${{ matrix.parte }}
+    strategy:
+      fail-fast: false
+      # cada parte en su emulador, a la vez. Las de Android 14 llevan la 0.3 debajo; 27 es el Android del Redmi Note 6, sin WebView moderno
+      matrix: { parte: '${{ fromJSON(needs.partes.outputs.lista) }}' }
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Arrancar el emulador
+        env:
+          API: ${{ matrix.parte == 'antiguo' && '27' || '34' }}
+          TIPO: ${{ matrix.parte == 'antiguo' && 'default' || 'google_apis' }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          IMG="system-images;android-$API;$TIPO;x86_64"
+          (yes || true) | sdkmanager --install "$IMG" emulator platform-tools > /dev/null
+          echo no | avdmanager create avd -n p -k "$IMG" -d pixel_6
+          adb start-server
+          nohup emulator -avd p -cores 4 -memory 4096 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect > emu.log 2>&1 &
+      - name: Traer los APK
+        env: { GH_TOKEN: '${{ github.token }}', REPO: '${{ github.repository }}' }
+        run: |
+          # si este cambio también toca la app, se espera a su compilación
+          sleep 5; while gh run list -R "$REPO" --workflow nativa.yml --commit "$GITHUB_SHA" --json status -q '.[].status' | grep -qv completed; do sleep 10; done
+          # lo último que compiló «Android nativo», y el APK con devtools de la 0.3 que hizo «Prueba en Android»
+          for x in nativa-prueba:nueva extension-prueba:extension apk-prueba:anterior; do
+            id="$(gh api "repos/$REPO/actions/artifacts?name=${x%%:*}&per_page=50" -q '[.artifacts[]|select(.expired|not)]|sort_by(.created_at)|last|"\(.id) \(.workflow_run.head_sha) \(.created_at)"')"
+            echo "$x: $id"; id="${id%% *}"
+            mkdir -p "${x##*:}"; gh api "repos/$REPO/actions/artifacts/$id/zip" > a.zip; unzip -q a.zip -d "${x##*:}"
+          done
+          ls nueva extension anterior
+      - name: Probar
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          # la misma firma para las dos: si no, Android no deja actualizar
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          keytool -genkeypair -keystore k.jks -alias a -keyalg RSA -validity 30 -dname CN=Prueba -storepass prueba -keypass prueba
+          "$BT/apksigner" sign --ks k.jks --ks-pass pass:prueba --out vieja.apk anterior/prueba.apk
+          "$BT/zipalign" -f -p 4 nueva/*x86_64*.apk a.apk
+          "$BT/apksigner" sign --ks k.jks --ks-pass pass:prueba --out nueva.apk a.apk
+          mkdir -p tests/samples; cp -rn anterior/tests/samples/. tests/samples/ || true
+          if [ '${{ matrix.parte }}' = motores ]; then  # LxReader, libre, para comparar con su motor
+            curl -sfL -o lx.apk https://f-droid.org/repo/io.gitlab.coolreader_ng.lxreader.fdroid_80600.apk; "$BT/apksigner" verify lx.apk && ls -la lx.apk
+          fi
+          if [ '${{ matrix.parte }}' = formatos ]; then  # un DJVU propio de tres páginas
+            sudo apt-get install -y -q djvulibre-bin > /dev/null
+            for i in 1 2 3; do python3 -c "import sys; n=$i; sys.stdout.buffer.write(b'P6 600 900 255\n' + b''.join(bytes((x * 255 // 600, y * 255 // 900, n * 80)) for y in range(900) for x in range(600)))" > p.ppm; c44 -dpi 100 p.ppm p$i.djvu; done
+            djvm -c tests/samples/libro.djvu p1.djvu p2.djvu p3.djvu; ls -la tests/samples/libro.djvu
+          fi
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { adb devices; tail -60 emu.log; exit 1; }
+          adb shell settings put global window_animation_scale 0
+          KEY="$("$BT/apksigner" verify --print-certs extension/prueba.apk | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
+          nohup python3 tools/manga_repo.py extension/prueba.apk "$KEY" > repo.log 2>&1 &
+          nohup python3 tools/dev.py 1520 > dev.log 2>&1 &
+          python3 tools/nativa_test.py vieja.apk nueva.apk capturas ${{ matrix.parte }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: 'capturas-${{ matrix.parte }}', path: capturas, if-no-files-found: ignore }

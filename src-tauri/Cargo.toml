@@ -1,0 +1,50 @@
+[package]
+name = "lumbre"
+version = "0.3.0"
+description = "Lector de libros multiplataforma"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "lumbre_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+
+# En Android se usa rustls (no hay OpenSSL del sistema); en el resto, el TLS del sistema.
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tauri-plugin-almacenamiento = { path = "almacenamiento" }
+tauri-plugin-mihon = { path = "mihon" }
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+trash = "5"
+getrandom = "0.3"
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+[target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
+libc = "0.2"
+
+# Voz del sistema donde el WebView no la ofrece.
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+tauri-plugin-tts = "0.3"
+
+[profile.release]
+strip = true
+lto = "thin"
+opt-level = "s"

@@ -1,0 +1,1223 @@
+"""Prueba la app nativa instalándola encima de la 0.3 en un emulador, y compara lo que gasta cada una.
+python tools/nativa_test.py <0.3 con devtools.apk> <nativa.apk> <carpeta de capturas> <parte>. Borra los datos de Lumbre: no usar con un teléfono personal."""
+import hashlib, json, os, pathlib, re, sqlite3, subprocess, sys, time, traceback, urllib.request
+from cdp import Cdp
+
+OLD, NEW, OUT, PART = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4]
+OUT.mkdir(parents=True, exist_ok=True)
+PKG, SAMPLES = 'io.github.mayayorigninal.lumbre', pathlib.Path(__file__).resolve().parent.parent / 'tests/samples'
+# TABLETA=1: en un aparato de verdad, con «Lumbre (prueba)» (`:app:assembleDebug`), que se instala al lado de la buena. No toca la buena, ni guarda
+# nada en el almacenamiento, ni cambia más ajustes que el giro y la red, que deja como estaban. Solo las partes enlinea, extensiones, fichas y comunes.
+TAB = bool(os.environ.get('TABLETA'))
+PKG += '.prueba' if TAB else ''
+DATA = f'/data/data/{PKG}'
+KX = KY = 1  # las pruebas piensan en una pantalla de 1080 × 2400
+results, numbers = [], {}
+
+
+def adb(*a, check=True, timeout=180):
+    r = subprocess.run(['adb', *a], capture_output=True, text=True, errors='replace', timeout=timeout)
+    if check and r.returncode:
+        raise RuntimeError(f'adb {a}: {r.stdout}{r.stderr}')
+    return r.stdout.strip()
+
+
+def sh(c, **k):
+    if TAB:
+        c = c.replace(f'{PKG}/.MainActivity', f'{PKG}/io.github.mayayorigninal.lumbre.MainActivity')
+        if DATA in c and 'am start' not in c:
+            c = f"run-as {PKG} sh -c '{c}'"
+        c = re.sub(r'input tap (\d+) (\d+)', lambda m: f'input tap {int(m[1]) * KX:.0f} {int(m[2]) * KY:.0f}', c)
+        c = re.sub(r'input swipe (\d+) (\d+) (\d+) (\d+)', lambda m: f'input swipe {int(m[1]) * KX:.0f} {int(m[2]) * KY:.0f} {int(m[3]) * KX:.0f} {int(m[4]) * KY:.0f}', c)
+    return adb('shell', c, **k)
+
+
+def ok(cond, what, detail=''):
+    results.append(bool(cond))
+    print('OK  ' if cond else 'MAL ', what, '' if cond else detail, flush=True)
+    return bool(cond)
+
+
+def shot(name):
+    (OUT / f'{name}.png').write_bytes(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True, timeout=60).stdout)
+
+
+# ---- Pantalla de la app nativa, por el árbol de accesibilidad ----
+
+def screen():
+    """[(texto o descripción, x, y)] de lo que se ve."""
+    dump = '/data/local/tmp/u.xml' if TAB else '/sdcard/u.xml'
+    sh(f'rm -f {dump}; uiautomator dump {dump}', check=False)
+    out = []
+    for n in re.findall(r'<node [^>]*>', sh(f'cat {dump}', check=False)):
+        g = lambda k: (re.search(rf' {k}="([^"]*)"', n) or [0, ''])[1].replace('&amp;', '&').replace('&quot;', '"').replace('&#10;', '\n')
+        b = re.search(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', n)
+        for t in {g('text'), g('content-desc')} - {''}:
+            x0, y0, x1, y1 = map(int, b.groups())
+            out.append((t, round((x0 + x1) / 2 / KX), round((y0 + y1) / 2 / KY)))
+    if any("isn't responding" in t for t, *_ in out) and not any('Lumbre' in t for t, *_ in out):  # el emulador, no la app
+        x, y = next((x, y) for t, x, y in out if t == 'Wait')
+        sh(f'input tap {x} {y}')
+        time.sleep(2)
+        return screen()
+    return out
+
+
+def see(text, wait=20, exact=False):
+    """Espera a que se vea un texto y devuelve su sitio."""
+    end = time.time() + wait
+    while True:
+        for t, x, y in screen():
+            if t == text if exact else text in t:
+                return x, y
+        if time.time() > end:
+            return None
+        time.sleep(.5)
+
+
+def tap(text, wait=20, exact=False):
+    at = see(text, wait, exact)
+    if not at:
+        raise RuntimeError(f'no se ve «{text}»: {[t for t, *_ in screen()][:40]}')
+    sh(f'input tap {at[0]} {at[1]}')
+    time.sleep(1.2)
+
+
+def last(text):
+    """Toca el último de los que dicen lo mismo: el botón de un aviso está por encima del título de detrás."""
+    at = [(x, y) for t, x, y in screen() if t == text]
+    if not at:
+        raise RuntimeError(f'no se ve «{text}»: {[t for t, *_ in screen()][:40]}')
+    sh(f'input tap {at[-1][0]} {at[-1][1]}')
+    time.sleep(1.2)
+
+
+def back():
+    sh('input keyevent 4')
+    time.sleep(1.2)
+
+
+def calm():
+    """Quita el aviso de libros nuevos, que sale al arrancar."""
+    if see('Los que desmarques', 3):
+        tap('Cerrar', exact=True)
+
+
+def opened(since):
+    """Espera a que el último libro se vea. Devuelve lo que tardó según la app, o None."""
+    def look():
+        l = [x for x in sh("logcat -d -v brief -s Lumbre:I | grep -E 'abierto|leído|motor|vista'", check=False).splitlines()][since:]
+        return l if any('abierto' in x for x in l) else None
+    l = until(look, 40)
+    return ' · '.join(re.sub(r'^.*?: ', '', x) for x in l) if l else None
+
+
+def logged():
+    return len(sh("logcat -d -v brief -s Lumbre:I | grep -E 'abierto|leído|motor|vista'", check=False).splitlines())
+
+
+def section(name):
+    calm()
+    for _ in range(5):  # desde una ficha o el lector, primero se sale
+        if see('Menú', 2, True): break
+        back()
+    tap('Menú', exact=True)
+    if not see(name, 3, True):
+        sh('input swipe 300 1700 300 500 300')
+        time.sleep(1)
+    tap(name, exact=True)
+
+
+def data():
+    """Copia de la base de datos de la app."""
+    for f in ('lumbre.db', 'lumbre.db-wal'):
+        (OUT.parent / f).unlink(missing_ok=True)
+        if TAB:
+            b = subprocess.run(['adb', 'exec-out', 'run-as', PKG, 'cat', f'databases/{f}'], capture_output=True, timeout=60).stdout
+            if b[:3] != b'cat':
+                (OUT.parent / f).write_bytes(b)
+        else:
+            adb('pull', f'{DATA}/databases/{f}', str(OUT.parent / f), check=False)
+    return sqlite3.connect(OUT.parent / 'lumbre.db')
+
+
+def rec(table, where=lambda r: True):
+    c = data()
+    out = [r for r in (json.loads(x) for (x,) in c.execute('SELECT json FROM rec WHERE t = ? AND del = 0', (table,))) if where(r)]
+    c.close()
+    return out
+
+
+def profile(what, seconds, act):
+    """En qué se va el procesador mientras pasa algo: por hilos y por funciones (con los nombres de mapa-r8)."""
+    rec = subprocess.Popen(['adb', 'shell', f'simpleperf record -a -e cpu-clock -f 1000 --duration {seconds} -o /data/local/tmp/p.data'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    act()
+    rec.wait(timeout=90)
+    pid = sh(f'pidof {PKG}', check=False).split()[0]
+    print(f'PERFIL {what}: procesos', flush=True)
+    print(sh('simpleperf report -i /data/local/tmp/p.data --sort comm --percent-limit 1.5 | tail -n +5 | head -14', check=False))
+    print(f'PERFIL {what}: hilos de Lumbre')
+    print(sh(f'simpleperf report -i /data/local/tmp/p.data --pids {pid} --sort comm,dso --percent-limit 1 | tail -n +5 | head -30', check=False))
+    print(f'PERFIL {what}: funciones')
+    print(sh(f'simpleperf report -i /data/local/tmp/p.data --pids {pid} --sort comm,symbol --percent-limit .6 | tail -n +5 | head -60', check=False))
+
+
+def profiles():
+    sh('wm size 720x1520; wm density 280')
+    sh(f'cmd package compile -m speed -f {PKG}', check=False)
+    for _ in range(2):
+        sh(f'am force-stop {PKG}')
+        quiet()
+        profile('arranque', 6, lambda: sh(f'am start -W -n {PKG}/.MainActivity'))
+    print('     arranque por partes:', ' · '.join(re.sub(r'^.*arranque: ', '', x) for x in sh('logcat -d -v brief -s Lumbre:I | grep arranque: | tail -6', check=False).splitlines()))
+    section('Libros')
+    quiet()
+
+    def slide():
+        for _ in range(4):
+            sh('input swipe 350 1200 350 400 250')
+            time.sleep(.3)
+        for _ in range(4):
+            sh('input swipe 350 400 350 1200 250')
+            time.sleep(.3)
+    slide()
+    profile('deslizar', 9, slide)
+
+
+def until(f, wait=30):
+    end = time.time() + wait
+    while time.time() < end:
+        r = f()
+        if r:
+            return r
+        time.sleep(1)
+    return None
+
+
+# ---- Medidas ----
+
+def pids():
+    return [int(l.split()[1]) for l in sh('ps -A').splitlines() if PKG in l or 'webview' in l and 'sandboxed' in l or 'WebViewBrowser' in l and 'sandboxed' in l]
+
+
+def cpu():
+    """Tiempo de procesador gastado hasta ahora, en centésimas de segundo."""
+    n = 0
+    for p in pids():
+        s = sh(f'cat /proc/{p}/stat', check=False).rsplit(') ', 1)
+        if len(s) == 2:
+            f = s[1].split()
+            n += int(f[11]) + int(f[12])
+    return n
+
+
+def memory():
+    """Memoria propia en MB, sumando los procesos del WebView."""
+    n = 0
+    for p in pids():
+        m = re.search(r'TOTAL(?: PSS:)?\s+(\d+)', sh(f'dumpsys meminfo {p}', check=False))
+        n += int(m[1]) if m else 0
+    return round(n / 1024)
+
+
+def quiet(limit=60):
+    """Espera a que el emulador deje de trabajar por su cuenta; si no, se mediría a los servicios de Google."""
+    end = time.time() + limit
+    while time.time() < end:
+        a = [int(x) for x in sh('head -1 /proc/stat').split()[1:9]]
+        time.sleep(4)
+        b = [int(x) for x in sh('head -1 /proc/stat').split()[1:9]]
+        d = [y - x for x, y in zip(a, b)]
+        if d[3] + d[4] > .85 * sum(d):
+            return True
+    print('     el emulador no se queda tranquilo', d)
+
+
+def measure(name, activity):
+    sh('cmd statusbar collapse', check=False)  # si la 0.3 se cerró, los deslizamientos fueron a la pantalla de inicio
+    sh('wm size 720x1520; wm density 280')  # sin tarjeta gráfica, a tamaño completo solo se mediría el emulador
+    sh(f'cmd package compile -m speed -f {PKG}', check=False)  # como queda tras la primera noche cargando
+    quiet()
+    starts = []
+    for i in range(6):
+        sh(f'am force-stop {PKG}')
+        time.sleep(3)
+        m = re.search(r'TotalTime: (\d+)', sh(f'am start -W -n {PKG}/{activity}', check=False))
+        starts += [int(m[1])] if m and i else []  # el primero calienta
+        time.sleep(3)
+    time.sleep(8)
+    quiet()
+    sh(f'dumpsys gfxinfo {PKG} reset', check=False)
+    a = cpu()
+    time.sleep(20)
+    idle = cpu() - a
+    mem = memory()
+    if name == 'nativa':
+        print('     arranque por partes:', ' · '.join(re.sub(r'^.*arranque: ', '', x) for x in sh('logcat -d -v brief -s Lumbre:I | grep arranque: | tail -6', check=False).splitlines()))
+        section('Libros')
+        sh(f'dumpsys gfxinfo {PKG} reset', check=False)
+    a, before = cpu(), pids()
+    for _ in range(5):
+        sh('input swipe 350 1200 350 400 250')
+        time.sleep(.4)
+        sh('input swipe 350 400 350 1200 250')
+        time.sleep(.4)
+    after = cpu()
+    time.sleep(2)  # si se está cerrando, tarda un momento en desaparecer
+    numbers[name] = {'arranque (ms)': sorted(starts)[len(starts) // 2], 'memoria (MB)': mem, 'CPU en reposo 20 s (cs)': idle, 'CPU al deslizar (cs)': after - a if pids() == before else 'se cerró'}
+    print('MEDIDA', name, json.dumps(numbers[name], ensure_ascii=False), flush=True)
+    shot(f'medida-{name}')
+    print('MEDIDA fluidez', name, re.findall(r'(Total frames rendered|Janky frames|95th percentile|50th percentile|90th gpu percentile): ([^\n]+)', sh(f'dumpsys gfxinfo {PKG}', check=False))[:5])
+    sh('wm size reset; wm density reset')
+    time.sleep(3)
+
+
+# ---- Motor web frente a CREngine ----
+
+LX = 'io.gitlab.coolreader_ng.lxreader.fdroid'
+
+
+def novel(path, chapters=40):
+    """Una novela de tamaño corriente: unas 90.000 palabras."""
+    import random, zipfile
+    r = random.Random(7)
+    words = 'en un lugar de la mancha cuyo nombre no quiero acordarme había mucho tiempo que vivía hidalgo los lanza astillero adarga antigua rocín flaco galgo corredor noche camino señor caballero aventura castillo ventero escudero batalla molinos viento verdad razón fortuna'.split()
+    say = lambda: (' '.join(r.choice(words) for _ in range(r.randint(8, 22)))).capitalize() + '. '
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('mimetype', 'application/epub+zip', zipfile.ZIP_STORED)
+        z.writestr('META-INF/container.xml', '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+        n = range(1, chapters + 1)
+        z.writestr('c.opf', '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Novela</dc:title><dc:language>es</dc:language><dc:identifier id="i">novela-1</dc:identifier></metadata><manifest><item id="t" href="t.ncx" media-type="application/x-dtbncx+xml"/>' + ''.join(f'<item id="c{i}" href="c{i}.xhtml" media-type="application/xhtml+xml"/>' for i in n) + '</manifest><spine toc="t">' + ''.join(f'<itemref idref="c{i}"/>' for i in n) + '</spine></package>')
+        z.writestr('t.ncx', '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>Novela</text></docTitle><navMap>' + ''.join(f'<navPoint id="n{i}" playOrder="{i}"><navLabel><text>Capítulo {i}</text></navLabel><content src="c{i}.xhtml"/></navPoint>' for i in n) + '</navMap></ncx>')
+        for i in n:
+            z.writestr(f'c{i}.xhtml', f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{i}</title></head><body><h1>Capítulo {i}</h1>' + ''.join('<p>' + ''.join(say() for _ in range(5)) + '</p>' for _ in range(30)) + '</body></html>')
+
+
+def procs(pkg):
+    return [int(l.split()[1]) for l in sh('ps -A').splitlines() if pkg in l or pkg == PKG and 'sandboxed' in l and 'ebview' in l.lower()]
+
+
+def spent(ps):
+    """(código propio, llamadas al sistema) en ms. En el emulador, dibujar cuenta como sistema."""
+    u = s = 0
+    for p in ps:
+        f = sh(f'cat /proc/{p}/stat', check=False).rsplit(') ', 1)
+        if len(f) == 2:
+            u += int(f[1].split()[11]) * 10; s += int(f[1].split()[12]) * 10
+    return u, s
+
+
+def ink():
+    """Parte de la pantalla, por el centro, cubierta de letra oscura."""
+    b = subprocess.run(['adb', 'exec-out', 'screencap'], capture_output=True, timeout=60).stdout
+    w, h = int.from_bytes(b[:4], 'little'), int.from_bytes(b[4:8], 'little')
+    head = len(b) - w * h * 4
+    px = [b[head + (y * w + x) * 4 + 1] for y in range(h // 4, h * 3 // 4, 4) for x in range(w // 10, w * 9 // 10, 3)]
+    light = sorted(px)[len(px) * 3 // 4]
+    return sum(v < light - 90 for v in px) / len(px)
+
+
+def engines():
+    sh('wm size 720x1520; wm density 280')
+    novel(OUT.parent / 'novela.epub')
+    adb('push', str(OUT.parent / 'novela.epub'), '/sdcard/Download/novela.epub')
+    sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/novela.epub'", check=False)
+    adb('install', '-g', NEW, timeout=300)
+    adb('install', '-g', 'lx.apk', timeout=300)
+    for p in (PKG, LX):
+        sh(f'appops set {p} MANAGE_EXTERNAL_STORAGE allow', check=False)
+        sh(f'cmd package compile -m speed -f {p}', check=False)
+        sh(f'monkey -p {p} -c android.intent.category.LAUNCHER 1', check=False)
+        time.sleep(12)
+        print('     primera pantalla', p, [t[:40] for t, *_ in screen()][:14])
+        shot(f'motor-inicio-{p.split(".")[-1]}')
+        if p == PKG:
+            quiet()
+            print('MEDIDA Lumbre en la biblioteca vacía:', sum(pss(x) for x in procs(p)), 'MB')
+    for name, p, file in [('Lumbre EPUB', PKG, 'novela.epub'), ('CREngine EPUB', LX, 'novela.epub'), ('Lumbre PDF', PKG, 'quijote.pdf')]:
+        m = re.search(r'_id=(\d+)', sh(f"content query --uri content://media/external/file --projection _id --where \"_display_name='{file}'\"", check=False))
+        times = []
+        for i in range(4):  # la primera vez se añade o se prepara; las demás son lo normal
+            sh(f'am force-stop {p}')
+            quiet(30)
+            t = time.time()
+            sh(f'am start -a android.intent.action.VIEW -t {"application/pdf" if file.endswith("pdf") else "application/epub+zip"} -d content://media/external/file/{m[1]} --grant-read-uri-permission -p {p}', check=False)
+            seen = []
+            while time.time() - t < 25:
+                v = ink()
+                seen.append((round(time.time() - t, 1), round(v, 3)))
+                if len(seen) > 2 and seen[-1][1] > .02 and seen[-1][1] == seen[-2][1]:
+                    break
+            first = next((a for a, v in seen if v == seen[-1][1]), None)
+            times.append(first)
+            if i in (0, 3):
+                print('     ', name, i, seen[:3], '…', seen[-3:])
+                shot(f'motor-{name}-{i}')
+        time.sleep(5)
+        quiet(40)
+        ps = procs(p)
+        mem = {sh(f'cat /proc/{x}/cmdline', check=False).split(chr(0))[0][-40:]: pss(x) for x in ps}
+        a = spent(ps); time.sleep(15); b = spent(ps)
+        for _ in range(20):
+            sh('input tap 660 800')
+            time.sleep(.5)
+        time.sleep(1)
+        c = spent(ps)
+        shot(f'motor-{name}-tras 20 páginas')
+        print('MEDIDA', name, json.dumps({'abrir (s)': times, 'memoria (MB)': sum(mem.values()), 'procesos': mem, 'reposo 15 s (ms propio, sistema)': [b[0] - a[0], b[1] - a[1]], '20 páginas (ms propio, sistema)': [c[0] - b[0], c[1] - b[1]]}, ensure_ascii=False), flush=True)
+        ok(all(times), f'mide {name}')
+
+
+def pss(p):
+    m = re.search(r'TOTAL(?: PSS:)?\s+(\d+)', sh(f'dumpsys meminfo {p}', check=False))
+    return round(int(m[1]) / 1024) if m else 0
+
+
+# ---- La 0.3 ----
+
+class Page:
+    def __init__(self):
+        def forward():
+            pid = sh(f'pidof {PKG}', check=False)
+            return pid and adb('forward', 'tcp:9444', f'localabstract:webview_devtools_remote_{pid.split()[0]}', check=False) is not None
+        self.forward = forward
+        self.c = Cdp(9444, 'tauri.localhost', before=forward)
+
+    def js(self, code):
+        try:
+            return self.c.run(code)
+        except (EOFError, ConnectionError):
+            self.c = Cdp(9444, 'tauri.localhost', before=self.forward)
+            return self.c.run(code)
+
+
+SEED = """
+const F=await import('/js/files.js'),B=await import('/js/library/books.js'),{savePrefs,saveLocal}=await import('/js/prefs.js'),{engine}=await import('/js/manga/engine.js'),M=await import('/js/manga/update.js');
+const D='/storage/emulated/0/Download/',ids={};
+await saveLocal({askedFiles:true,autoSync:false,uploadAll:true});
+for(const n of NAMES){const r=await B.importFile(new File([await F.device.read(D+n)],n));ids[n]=r.book.id}
+// uno enlazado a su carpeta y otro grande, para que viaje en varios trozos
+const link=(await F.device.list(D)).find(x=>x.name==='quijote.fb2');await db.set('files',ids['quijote.fb2'],{path:link.path,size:link.size});await F.remember(link,{id:ids['quijote.fb2']});
+const big=crypto.getRandomValues(new Uint8Array(65536));const blob=new Blob(Array.from({length:180},()=>big));
+const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(x=>x.toString(16).padStart(2,'0')).join('');
+await db.set('files',hash,blob);await db.put('books',{id:hash,title:'Libro grande',author:'',format:'pdf',name:'grande.pdf',size:blob.size,added:1,progress:0});
+const e=ids['quijote.epub'];await db.put('books',{...await db.get('books',e),fav:true,cols:['Clásicos ñ'],progress:.42,opened:5,pu:7});
+await db.put('annotations',{id:'cita1',book:e,type:'quote',cfi:'epubcfi(/6/4!/4/4,/1:0,/1:10)',index:1,text:'En un lugar de «la Mancha»',color:'yellow',note:'Ñandú 🙂',chapter:'I',created:3,fraction:.4});
+await db.put('words',{id:'hidalgo',word:'hidalgo',def:'Persona noble',created:4});await db.tombstone('words','borrada');
+savePrefs('app',{accent:'#7a3b2e'});savePrefs('reading',{size:23});
+await db.set('fonts','Mi letra',new Blob([new Uint8Array([0,1,2,3])]));
+for(let i=0;i<600;i++)await db.putRaw('books',{id:'x'+String(i).padStart(63,'0'),title:'Libro de relleno '+i,author:'Autor '+i%40,format:'epub',name:i+'.epub',size:1e6,added:i+10,progress:0,u:Date.now()});
+const g=await engine();await g.addRepo('http://127.0.0.1:8099/index.json');await g.extensions(true);await g.install('eu.kanade.tachiyomi.extension.es.prueba');
+const s=(await g.sources())[0],m=(await g.browse(s.id,{type:'popular',page:1})).items[0],d=await g.details(s.id,m);
+const id=s.id+':'+m.url;await db.put('mangas',{...m,...d,id,source:s.id,sourceName:s.name,url:m.url,title:m.title,cats:['Seinen'],read:[d.chapters.at(-1).url],followed:Date.now()});
+await db.set('covers','manga:'+id,new Blob([new Uint8Array(300)]));
+await w(1500);const {SYNCED}=await import('/js/db.js'),o={};for(const t of SYNCED)o[t]=await db.all(t);
+return {all:o,ids,big:hash,manga:id,device:await db.get('local','device')??null,files:(await db.keys('files')).length,covers:(await db.keys('covers')).length}"""
+
+
+def old_app(numbers_too, again=True):
+    adb('install', '-g', OLD, timeout=300)
+    sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE allow', check=False)
+    sh(f'am start -W -n {PKG}/.MainActivity')
+    p = Page()
+    names = [n for n in ['quijote.epub', 'quijote.fb2', 'quijote.pdf', 'comic.cbz', 'quijote.docx'] if (SAMPLES / n).exists()]
+    try:
+        seed = p.c.run('const NAMES=' + json.dumps(names) + ';' + SEED)
+    except (EOFError, ConnectionError):  # al estrenar el emulador, Android reinicia los servicios de Google y cierra las apps que los usan
+        sh(f'pm clear {PKG}')
+        if again:
+            return old_app(numbers_too, False)
+        raise
+    ok(seed['files'] == len(names) + 1, 'la 0.3 queda con libros, citas, manga y ajustes', seed['files'])
+    if numbers_too:
+        measure('0.3', '.MainActivity')
+    shot('0-anterior')
+    sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity')  # el emulador la cierra a veces al deslizar
+    p = Page()
+    seed['all'] = p.js("const {SYNCED}=await import('/js/db.js'),o={};for(const t of SYNCED)o[t]=await db.all(t);return o")
+    sh(f'am force-stop {PKG}')
+    return seed
+
+
+def moved(seed, full):
+    adb('logcat', '-b', 'crash', '-c', check=False)  # solo cuentan los cierres de la nativa
+    adb('install', '-r', '-g', NEW, timeout=300)
+    size = lambda f: round(pathlib.Path(f).stat().st_size / 1e6, 1)
+    numbers['tamaño del APK (MB)'] = {'0.3': size(OLD), 'nativa': size(NEW)}
+    t = time.time()
+    sh(f'am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity')
+    shot('1-traslado')
+    ok(until(lambda: data().execute("SELECT 1 FROM local WHERE k = 'trasladado'").fetchall(), 120), 'trae los datos de la 0.3', [t for t, *_ in screen()])
+    print(f'     en {time.time() - t:.0f} s')
+    if see('Los que desmarques', 10):
+        shot('1-nuevos')
+        mine = [n for n in seed['ids'] if any(n == t for t, *_ in screen())]
+        ok(not mine, 'solo propone libros que no están en la biblioteca', mine)
+        tap('Cerrar', exact=True)
+    if not full:
+        return
+    c = data()
+    for t, want in seed['all'].items():
+        got = {r['id']: r for r in (json.loads(x) for (x,) in c.execute('SELECT json FROM rec WHERE t = ?', (t,)))}
+        bad = [(r['id'], {k: (v, got.get(r['id'], {}).get(k)) for k, v in r.items() if got.get(r['id'], {}).get(k) != v}) for r in want if got.get(r['id']) != r]
+        # al arrancar, la app nueva puede haber cambiado algo por su cuenta (portadas, ajustes)
+        ok(not bad and len(got) >= len(want), f'{t}: {len(want)} registros iguales', str(bad)[:600])
+    local = dict(c.execute('SELECT k, v FROM local'))
+    ok(json.loads(local.get('device', 'null')) == seed['device'] or not seed['device'], 'sigue siendo el mismo dispositivo para la nube', local.get('device'))
+    ok(json.loads(local['ui']).get('uploadAll') is True, 'conserva los ajustes de este dispositivo', local['ui'])
+    links = c.execute('SELECT id, path FROM enlace').fetchall()
+    ok(links == [(seed['ids']['quijote.fb2'], '/storage/emulated/0/Download/quijote.fb2')], 'el libro enlazado sigue en su carpeta', links)
+    have = set(sh(f'ls {DATA}/files/libros').split())
+    ok(have == set(seed['ids'].values()) - {links and links[0][0]} | {seed['big']}, 'están todos los archivos', have)
+    sums = {l.split()[1].rsplit('/', 1)[1]: l.split()[0] for l in sh(f'sha256sum {DATA}/files/libros/*').splitlines()}
+    ok(all(k == v for k, v in sums.items()), 'y llegan enteros', sums)
+    ok(len(sh(f'ls {DATA}/files/portadas').split()) >= seed['covers'], 'conserva las portadas', sh(f'ls {DATA}/files/portadas'))
+    ok(sh(f'ls {DATA}/files/letras').strip() == 'Mi+letra', 'conserva las letras propias', sh(f'ls {DATA}/files/letras'))
+    ok(sh(f'ls {DATA}/files/temporal', check=False) == '', 'no deja restos', sh(f'ls {DATA}/files/temporal', check=False))
+    print('     lo que queda de la base antigua:', sh(f'du -sk {DATA}/app_webview/Default/IndexedDB', check=False))
+
+
+# ---- La nativa ----
+
+def reading(seed):
+    sh(f'am force-stop {PKG}')
+    sh(f'am start -W -n {PKG}/.MainActivity')
+    calm()
+    ok(see('Leyendo ahora', 20), 'abre en «Leyendo ahora» con el libro a medias')
+    time.sleep(1)
+    shot('2-biblioteca')
+    n = logged()
+    tap('Quijote')
+    took = opened(n)
+    ok(took, f'abre el EPUB en frío ({took})', sh('logcat -d -v brief -s Lumbre:I | tail -25', check=False))
+    ok(see('Mancha', 10), 'y se ve el texto', [t[:60] for t, *_ in screen()][:20])
+    time.sleep(1)
+    shot('3-epub')
+    e = seed['ids']['quijote.epub']
+    book = lambda i: rec('books', lambda r: r['id'] == i)[0]
+    before = book(e).get('cfi')
+    for _ in range(3):
+        sh('input tap 1000 1200')
+        time.sleep(1)
+    back()
+    time.sleep(1)
+    ok(until(lambda: book(e).get('cfi') != before, 10), 'lee un EPUB, pasa páginas y guarda la posición', book(e))
+    # barras, índice, miniaturas, aspecto y búsqueda dentro del libro
+    n = logged()
+    tap('Quijote')
+    print('     y la segunda vez:', opened(n))
+    sh('input tap 540 1200'); time.sleep(1.5); shot('3-barras')
+    print('     en las barras:', [t for t, *_ in screen()])
+    for name in ['Contenidos', 'Aspecto', 'Citas', 'Buscar en el libro']:
+        if see(name, 3):
+            tap(name); time.sleep(3); shot(f'3-{name}')
+            if name == 'Contenidos':
+                tap('Páginas'); time.sleep(5); shot('3-Páginas')
+            back()
+            if not see(name, 2):
+                sh('input tap 540 1200'); time.sleep(1.5)
+        else:
+            ok(False, f'el lector tiene «{name}»')
+    for _ in range(4):
+        if see('Menú', 2, True):
+            break
+        back()
+    tap('Menú', exact=True); time.sleep(1); shot('5-menu'); back()
+    for name in ['Favoritos', 'Autores', 'Descargas', 'Citas y notas', 'Mi diccionario', 'Ajustes']:
+        section(name); time.sleep(1.5); shot(f'5-{name}')
+
+
+def formats(seed):
+    """Todos los formatos con «Abrir con», también los que no estaban en la biblioteca."""
+    for n in ['quijote.pdf', 'comic.cbz', 'comic.cbr', 'comic.cb7', 'quijote.fb2', 'quijote.mobi', 'quijote.docx', 'quijote.doc', 'quijote.odt', 'quijote.rtf', 'quijote.md', 'quijote.html', 'ayuda.chm', 'quijote.fb2.zip', 'libro.djvu']:
+        if not (SAMPLES / n).exists():
+            continue
+        r = sh(f"content query --uri content://media/external/file --projection _id --where \"_display_name='{n}'\"", check=False)
+        m = re.search(r'_id=(\d+)', r)
+        if not m:
+            ok(False, f'abre {n}', 'el emulador no lo ha catalogado')
+            continue
+        stamp, k = time.time() * 1000, logged()
+        sh(f'am start -W -a android.intent.action.VIEW -t application/octet-stream -d content://media/external/file/{m[1]} --grant-read-uri-permission -n {PKG}/.MainActivity', check=False)
+        took = opened(k)
+        time.sleep(.7)
+        shot(f'4-{n}')
+        for _ in range(2):
+            sh('input tap 1000 1200')
+            time.sleep(1)
+        back()
+        time.sleep(1)
+        b = until(lambda: [r for r in rec('books') if r.get('opened', 0) > stamp - 5000 and r.get('cfi')], 12)
+        ok(b and took, f'abre {n} ({took})', [t for t, *_ in screen()][:12])
+
+
+def manga(seed):
+    adb('reverse', 'tcp:8099', 'tcp:8099')
+    section('Manga')
+    ok(see('La espada de papel', 20), 'la lista de manga trae el que se seguía')
+    shot('6-manga')
+    tap('La espada de papel')
+    ok(see('Capítulo 3', 40), 'la extensión instalada en la 0.3 sigue funcionando', [t for t, *_ in screen()])
+    shot('7-ficha')
+    k = logged()
+    tap('Continuar')
+    print('     tiempos del capítulo:', opened(k))
+    time.sleep(1)
+    shot('8-capitulo')
+    m = lambda: rec('mangas')[0]
+    for _ in range(6):
+        sh('input tap 80 1200')  # de derecha a izquierda: se avanza por la izquierda
+        time.sleep(1.5)
+    r = until(lambda: len(m()['read']) >= 2 and m()['read'], 15)
+    ok(r, 'lee un capítulo, lo marca y sigue con el siguiente', m().get('read'))
+    time.sleep(3); shot('9-siguiente')
+    back()
+    back()
+    at = see('Próximos') or see('Nuevos')  # «Extensiones» queda fuera: la fila de pestañas se desliza
+    sh(f'input swipe 950 {at[1]} 150 {at[1]} 300'); time.sleep(1)
+    tap('Extensiones')
+    ok(see('Instaladas', 30), 'enseña las extensiones')
+    shot('10-extensiones')
+    tap('Fuentes', exact=True)
+    tap('Fuente de prueba')
+    ok(see('Otra historia', 30), 'explora la fuente')
+    shot('11-fuente')
+    back()
+
+
+def others():
+    """Capítulos que dejarían Mihon y Kotatsu, antes de abrir Lumbre."""
+    import zipfile
+    root = OUT.parent / 'otras'
+    def chapter(path, n, extra=()):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(SAMPLES / 'comic.cbz') as a, zipfile.ZipFile(path, 'w') as z:
+            for e in a.namelist():
+                z.writestr(e, a.read(e))
+            z.writestr('capitulo.txt', str(n))  # cada uno, su huella
+            for name, text in extra:
+                z.writestr(name, text)
+    m = root / 'Mihon/downloads'
+    for n in (1, 2, 10):
+        chapter(m / f'Fuente (ES)/La torre/Capítulo {n}.cbz', n)
+    for i in range(12):  # bastantes para que las listas no quepan en la pantalla
+        chapter(m / f'Fuente (ES)/Zeta {i}/Capítulo 1.cbz', f'z{i}')
+    # el mismo manga que se sigue en la lista, con el nombre que le pone Mihon
+    chapter(m / f"Fuente de prueba (ES)/La espada de papel/Capítulo 2_{hashlib.md5(b'/manga/0/2').hexdigest()[:6]}.cbz", 'u2')
+    (m / '.nomedia').write_text('')
+    k = root / 'Mangas/Luna'
+    chapter(k / '0_Inicio.cbz', 'k1'); chapter(k / '1_Final.cbz', 'k2')
+    (k / 'index.json').write_text(json.dumps({'id': 7, 'title': 'Luna', 'authors': ['Ana'], 'source': 'MANGADEX', 'url': '/m', 'app_id': 'org.koitharu.kotatsu',
+        'chapters': {'1': {'number': 1, 'name': 'Inicio', 'file': '0_Inicio.cbz'}, '2': {'number': 2, 'name': 'Final', 'file': '1_Final.cbz'}}}), encoding='utf-8')
+    for d in ('Mihon', 'Mangas'):
+        adb('push', str(root / d), '/sdcard/')
+    sh('mkdir -p /sdcard/Documents/Copias')
+
+
+def fresh(seed):
+    """Lo nuevo de la 0.5."""
+    section('Libros')
+    ok(not any('Capítulo 1' in t for t, *_ in screen()), 'los capítulos de otras apps no son libros')
+    tap('Ver y ordenar'); shot('20-ordenar'); tap('Ordenar por título')
+    sh('input swipe 500 1500 500 1100 200')
+    at = None
+    for _ in range(3):  # leer la pantalla puede tardar más de lo que la barra dura a la vista
+        at = see('Barra rápida', 2)
+        if at:
+            break
+        sh('input swipe 500 1500 500 1400 150')
+    if ok(at, 'sale la barra al deslizar', [t for t, *_ in screen()][:20]):
+        was = [t for t, *_ in screen() if 'relleno' in t][:1]
+        # leer la pantalla tarda más de lo que la barra dura a la vista: se agarra justo después de deslizar
+        p = subprocess.Popen(['adb', 'shell', f'input swipe 500 1500 500 1400 150; input swipe {at[0]} {at[1]} {at[0]} {at[1] + 700} 3000'])
+        time.sleep(2.6); shot('21-barra'); p.wait()
+        now = [t for t, *_ in screen() if 'relleno' in t][:1]
+        ok(now and now != was, 'y lleva lejos de una vez', (was, now))
+    section('Descargas')
+    tap('Fecha', exact=True); tap('Tamaño'); time.sleep(1); shot('22-descargas')
+    ok(see('Tamaño', 5, True), 'ordena las descargas')
+    section('Manga'); tap('En este dispositivo')
+    ok(see('La torre', 40), 'enseña lo descargado con Mihon', [t for t, *_ in screen()])
+    ok(see('Luna', 5), 'y con Kotatsu'); time.sleep(3); shot('23-dispositivo')
+    tap('La torre'); time.sleep(2); shot('24-serie'); k = logged()
+    tap('Empezar a leer'); took = opened(k)
+    ok(took, f'lee un capítulo de Mihon ({took})', [t for t, *_ in screen()][:12]); shot('25-capitulo'); back(); time.sleep(2)
+    b = rec('books', lambda r: r.get('manga') == 'disp:Mihon/Fuente (ES)/La torre')
+    ok(any(x['chapter'] == 'Capítulo 1.cbz' and x.get('opened') for x in b), 'y lo apunta en su serie', b)  # el 2 puede estar ya preparado
+    copied = sh(f'ls {DATA}/files/libros', check=False)
+    ok(not any(x['id'] in copied for x in b), 'sin copiarlo', copied)
+    ok('Capítulo 1.cbz' in sh("ls '/sdcard/Mihon/downloads/Fuente (ES)/La torre'"), 'ni tocar el original')
+    shot('26-leido'); back()
+    ok(see('En tu lista', 10), 'reconoce un manga de la lista', [t for t, *_ in screen()])
+    shot('30-en-tu-lista'); tap('Mi lista'); tap('La espada de papel'); time.sleep(3)
+    ok(see('descargado en Mihon', 15), 'y sus capítulos descargados', [t for t, *_ in screen()]); shot('31-unido'); k = logged()
+    tap('Capítulo 2', exact=True); took = opened(k)
+    b = rec('books', lambda r: r.get('chapter') == '/manga/0/2')
+    ok(took and len(b) == 1 and b[0]['id'] not in sh(f'ls {DATA}/files/libros', check=False), f'lo abre sin internet y sin copiarlo ({took})', b or [t for t, *_ in screen()][:12]); shot('32-abierto')
+    back(); time.sleep(1); back(); tap('En este dispositivo'); tap('Luna'); tap('Unir con un manga de mi lista'); time.sleep(1); shot('33-unir')
+    tap('La espada de papel'); ok(see('Unidos', 10), 'une a mano uno de Kotatsu', [t for t, *_ in screen()]); time.sleep(2)
+    ok(see('descargado en Kotatsu', 10), 'y usa sus capítulos', [t for t, *_ in screen()]); shot('34-unido-a-mano')
+    tap('Del dispositivo'); shot('35-del-dispositivo')
+    ok(see('Separar', 5), 'se pueden separar'); back(); back()
+    tap('En este dispositivo'); tap('Ocultar series'); tap('La torre'); time.sleep(1); shot('36-ocultar'); tap('Ocultar (1)'); time.sleep(2)
+    ok(see('En este dispositivo', 5) and not see('La torre', 3), 'oculta una serie del dispositivo', [t for t, *_ in screen()]); shot('37-oculta')
+    tap('Mi lista'); at = see('Todos (', 10); ok(at and not see('La torre', 2), 'tampoco sale en la lista')
+    for _ in range(3):
+        if see('Ocultas', 2, True):
+            break
+        sh(f'input swipe 950 {at[1]} 250 {at[1]} 300'); time.sleep(1)
+    tap('Ocultas', exact=True); ok(see('La torre', 10), 'y se ve al abrir las ocultas', [t for t, *_ in screen()]); shot('38-ocultas')
+    section('Sincronización y copias')
+    for _ in range(4):
+        if see('Cada cuánto', 2):
+            break
+        sh('input swipe 500 1700 500 900 300')
+    sh('input swipe 500 1500 500 900 300'); time.sleep(1); shot('27-copias')
+    tap('Cada cuánto'); tap('Cada semana')
+    time.sleep(3); shot('28-carpeta')
+    tap('Copias', 20, True); time.sleep(1)
+    at = see('USE THIS FOLDER', 5) or see('Use this folder', 5)
+    sh(f'input tap {at[0]} {at[1]}'); time.sleep(2)
+    at = see('ALLOW', 5, True) or see('Allow', 5, True)
+    sh(f'input tap {at[0]} {at[1]}')
+    made = until(lambda: 'lumbre-auto-' in sh('ls /sdcard/Documents/Copias', check=False), 60)
+    ok(made, 'hace la copia automática en la carpeta elegida', [t for t, *_ in screen()][:30])
+    time.sleep(2); shot('29-copiada')
+
+
+# ---- Pruebas duras: lo que más molesta si falla ----
+
+def shut():
+    """Cierra una hoja. «Atrás» no basta: desplegada del todo, primero la deja a medias."""
+    tap('Cerrar', exact=True); time.sleep(1)
+
+
+def tab(name):
+    """Va a una pestaña de Manga; la fila se desliza."""
+    section('Manga')
+    for way in (0, 1, 1, -1, -1):
+        at = next((a for a in (see(x, 1) for x in ('Próximos', 'Mi lista', 'Extensiones')) if a), None)
+        if way and at:
+            x0, x1 = (950, 250) if way > 0 else (250, 950)
+            sh(f'input swipe {x0} {at[1]} {x1} {at[1]} 300'); time.sleep(1)
+        if see(name, 1): break
+    tap(name)
+
+
+def turn(n):
+    """Gira la pantalla: 0 de pie, 1 y 3 tumbada."""
+    sh(f'settings put system user_rotation {n}')
+
+
+def pixels():
+    """(color del centro, parte de la pantalla del color más repetido)."""
+    b = subprocess.run(['adb', 'exec-out', 'screencap'], capture_output=True, timeout=60).stdout
+    w, h = int.from_bytes(b[:4], 'little'), int.from_bytes(b[4:8], 'little')
+    head = len(b) - w * h * 4
+    at = lambda x, y: tuple(b[head + (y * w + x) * 4:][:3])
+    return at(w // 2, h // 2), at, w, h
+
+
+def red(c):
+    return c[0] > 150 and c[2] < 90
+
+
+def blue(c):
+    return c[2] > 150 and c[0] < 90
+
+
+def page():
+    """Página que dice el pie: «3 de 12»."""
+    for _ in range(6):
+        for t, *_ in screen():
+            m = re.fullmatch(r'(\d+)(?: \(\d/2\))? de (\d+)', t)
+            if m:
+                return int(m[1])
+        time.sleep(1)
+    return None
+
+
+def pid():
+    return sh(f'pidof {PKG}', check=False)
+
+
+def bars():
+    w, h = map(int, re.findall(r'cur=(\d+)x(\d+)', sh('dumpsys window displays'))[0])
+    sh(f'input tap {w / 2 / KX:.0f} {h / 2 / KY:.0f}')
+    time.sleep(1.2)
+
+
+def give(f):
+    """Deja un archivo donde la app lo pueda abrir."""
+    if TAB:  # dentro de la copia de pruebas, no en el almacenamiento de quien presta el aparato
+        adb('push', str(f), '/data/local/tmp/lumbre.bin'); sh('chmod 644 /data/local/tmp/lumbre.bin')
+        sh(f'mkdir -p {DATA}/files/dados; cp /data/local/tmp/lumbre.bin "{DATA}/files/dados/{f.name}"'); sh('rm /data/local/tmp/lumbre.bin')
+    else:
+        adb('push', str(f), '/sdcard/Download/' + f.name); sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/{f.name.replace(' ', '%20')}'", check=False)
+
+
+def open_file(n, kind='application/octet-stream'):
+    if TAB:
+        if (SAMPLES / n).exists():
+            give(SAMPLES / n)
+        k = logged(); sh(f"am start -W -a android.intent.action.VIEW -t {kind} -d 'file://{DATA}/files/dados/{n.replace(' ', '%20')}' -n {PKG}/.MainActivity", check=False)
+        return k
+    m = re.search(r'_id=(\d+)', sh(f"content query --uri content://media/external/file --projection _id --where \"_display_name='{n}'\"", check=False))
+    k = logged()
+    if m:
+        sh(f'am start -W -a android.intent.action.VIEW -t {kind} -d content://media/external/file/{m[1]} --grant-read-uri-permission -n {PKG}/.MainActivity', check=False)
+    return k
+
+
+def spin(what):
+    """Gira muchas veces, también a medio girar, y comprueba que ni se cierra ni pierde la página."""
+    was, p = pid(), page()
+    for n in (1, 0, 3, 0, 1, 3, 0):
+        turn(n); time.sleep(2)
+    for n in (1, 0, 1, 0, 3, 0):
+        turn(n); time.sleep(.35)
+    time.sleep(2.5)
+    now = page()
+    return ok(pid() == was and was and now == p, f'{what}: aguanta los giros y sigue en la página {p}', (was, pid(), p, now, [t for t, *_ in screen()][:12]))
+
+
+def turning(seed):
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0')
+    for n in ['comic.cbz', 'quijote.pdf', 'quijote.epub']:
+        k = open_file(n); opened(k); time.sleep(1)
+        if n != 'quijote.epub':
+            sh('input tap 1000 1200'); time.sleep(1.5); ok(page() == 2, f'{n}: basta un toque para pasar página', page())
+            sh('input tap 1000 1200'); time.sleep(1.5); ok(page() == 3, f'{n}: y otro para la siguiente', page())
+            spin(n); shot(f'50-{n}')
+            turn(1); time.sleep(2); bars(); tap('Aspecto'); time.sleep(1)
+            for _ in range(3):
+                if see('Giradas', 1, True): break
+                sh('input swipe 1200 800 1200 350 200'); time.sleep(.8)
+            shot(f'51-aspecto-{n}')
+            was = pid()
+            for x in ('Una', 'Dos', 'Partidas', 'Giradas', 'Enteras'):
+                if see(x, 2, True): tap(x, exact=True)
+            turn(0); time.sleep(2)
+            ok(pid() == was, f'{n}: cambiar las páginas dobles tumbada no la cierra')
+            shut()
+        else:
+            was = pid()
+            for x in (1, 0, 3, 0, 1, 0):
+                turn(x); time.sleep(1.2)
+            time.sleep(3)
+            ok(pid() == was and see('Capítulo I', 15), 'quijote.epub: aguanta los giros', [t[:40] for t, *_ in screen()][:12])
+        # el giro fijo
+        if n == 'comic.cbz':
+            bars(); tap('Giro libre'); tap('Siempre en vertical'); time.sleep(1); turn(1); time.sleep(2)
+            _, _, w, h = pixels(); ok(h > w, 'con el giro fijo no se tumba', (w, h)); turn(0)
+            bars(); tap('Giro fijo'); tap('Girar con la tableta'); time.sleep(1); turn(1); time.sleep(2)
+            _, _, w, h = pixels(); ok(w > h, 'y al soltarlo vuelve a girar', (w, h)); turn(0); time.sleep(1.5)
+            for name in ('Tira vertical (webtoon)', 'De derecha a izquierda (manga)', 'De izquierda a derecha'):
+                bars(); tap('Sentido'); tap(name); time.sleep(1.5); shot(f'52-{name[:12]}')
+                turn(1); time.sleep(1.5); turn(0); time.sleep(1.5)
+            ok(page(), 'cambia el sentido de lectura sin salir', [t for t, *_ in screen()][:12])
+        back(); time.sleep(1)
+        for _ in range(3):
+            if see('Menú', 2, True): break
+            back()
+
+
+CONTROL = lambda what, on: urllib.request.urlopen(f'http://127.0.0.1:8099/control/{what}/{int(on)}').read()
+ASKED = lambda c: {x for x in urllib.request.urlopen('http://127.0.0.1:8099/pedidas').read().decode().split() if x.startswith(f'{c}/')}
+
+
+def chapter(name):
+    k = logged(); tap(name, exact=True); return k
+
+
+def online(seed):
+    """Leer de la web sin descargar, con la web fallando."""
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0')
+    adb('reverse', 'tcp:8099', 'tcp:8099')
+    tab('Fuentes'); tap('Fuente de prueba'); tap('Casos raros')
+    ok(see('Dobles', 30, True), 'la ficha del manga raro'); shot('60-ficha')
+    files = lambda: set(sh(f'ls {DATA}/files/libros', check=False).split())
+    had = files()
+    # lento: se ve la primera página sin esperar a las otras once
+    t = time.time(); k = chapter('Lento'); took = opened(k)
+    first = until(lambda: page() == 1 and min(pixels()[0]) < 235 and time.time() - t, 20)
+    ok(first and len(ASKED(4)) < 9, f'abre sin esperar al capítulo entero ({first and round(first, 1)} s, {len(ASKED(4))} de 12 páginas)', (took, ASKED(4))); shot('61-lento')
+    for _ in range(3):
+        sh('input tap 80 1200'); time.sleep(1)
+    time.sleep(4); ok(page() == 4, 'pasa páginas mientras bajan', page())
+    spin('capítulo de la web')
+    # cerrada a la fuerza a media lectura
+    sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); time.sleep(3)
+    section('Leyendo ahora'); time.sleep(1); shot('62-leyendo'); k = logged(); tap('Lento'); opened(k)
+    ok(page() == 4, 'tras cerrarla a la fuerza, sigue por la página 4', (page(), [t for t, *_ in screen()][:12]))
+    # Android la cierra en segundo plano: al volver está el libro, no la biblioteca
+    sh('input keyevent 3'); time.sleep(3); sh(f'am kill {PKG}'); time.sleep(2); ok(not pid(), 'Android la cierra en segundo plano')
+    sh(f'am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/io.github.mayayorigninal.lumbre.MainActivity', check=False); time.sleep(5)
+    ok(page() == 4, 'y al volver reabre el libro por la misma página', (page(), [t for t, *_ in screen()][:12])); shot('63-vuelve')
+    back(); time.sleep(1)
+    ok(files() == had, 'leer no descarga nada en la biblioteca', files() - had)
+    # una página rota no impide leer las demás
+    CONTROL('falla', True)
+    def go():
+        section('Manga'); tap('Mi lista'); tap('Casos raros'); time.sleep(2)
+    go(); chapter('Falla una'); time.sleep(3); sh('input tap 80 1200')
+    ok(see('Reintentar', 25), 'una página que falla lo dice', [t for t, *_ in screen()][:14]); shot('64-falla')
+    turn(1); time.sleep(2); turn(0); time.sleep(2); ok(see('Reintentar', 10), 'también después de girar')
+    sh('input tap 80 1500'); time.sleep(3); ok(page() == 3, 'y se pueden leer las otras', page()); sh('input tap 1000 1500'); time.sleep(2)
+    CONTROL('falla', False); time.sleep(3)
+    if see('Reintentar', 2): tap('Reintentar'); time.sleep(4)  # al volver a la página ya lo intenta sola
+    ok(not see('Reintentar', 2) and page() == 2, 'al reintentar, aparece', [t for t, *_ in screen()][:14]); shot('65-arreglada'); back()
+    # la web pide demostrar que no eres un robot
+    CONTROL('robot', True); go(); chapter('Robot')
+    ok(see('robot', 60), 'explica que la web bloquea', [t for t, *_ in screen()][:14]); shot('66-robot')
+    CONTROL('robot', False); tap('Abrir la web'); time.sleep(3); shot('67-web'); tap('Volver a Lumbre')
+    ok(until(lambda: page() == 1, 25), 'tras abrir la web, sigue solo', [t for t, *_ in screen()][:14]); back()
+    # se cae la conexión a media lectura
+    go(); chapter('Larga'); time.sleep(3); back()
+    CONTROL('caida', True); go(); sh('svc wifi disable; svc data disable'); time.sleep(3); chapter('Dobles')
+    ok(see('conexión', 60), 'sin conexión lo dice', [t for t, *_ in screen()][:14]); shot('68-sin-red')
+    CONTROL('caida', False); sh('svc wifi enable; svc data enable'); time.sleep(6)
+    if see('Reintentar', 2): tap('Reintentar')
+    ok(until(lambda: page() == 1, 25), 'y al volver la red, se abre', [t for t, *_ in screen()][:14])
+    # páginas dobles: la 3 tiene la mitad izquierda roja y la derecha azul
+    sh('input tap 80 1200'); time.sleep(1); sh('input tap 80 1200'); time.sleep(2)
+    _, at, w, h = pixels(); ok(red(at(w // 4, h // 2)) and blue(at(w * 3 // 4, h // 2)), 'la doble se ve entera', (at(w // 4, h // 2), at(w * 3 // 4, h // 2))); shot('70-doble')
+    def wide(x):
+        bars(); tap('Aspecto'); time.sleep(1)
+        for _ in range(4):
+            if see(x, 1, True): break
+            sh('input swipe 540 1900 540 1200 250'); time.sleep(.8)
+        tap(x); shut(); time.sleep(1.5)
+    wide('Partidas'); c, *_ = pixels(); ok(blue(c), 'partida, en japonés sale antes la derecha', c); shot('71-partida')
+    sh('input tap 80 1200'); time.sleep(2); c, *_ = pixels(); ok(red(c) and page() == 3, 'y después la izquierda', (c, page()))
+    sh('input tap 1000 1200'); time.sleep(1.5); wide('Las mitades salen al revés'); c, *_ = pixels(); ok(red(c), 'se pueden invertir', c)
+    wide('Las mitades salen al revés'); wide('Giradas'); _, at, w, h = pixels()
+    ok(red(at(w // 2, h // 3)) and blue(at(w // 2, h * 2 // 3)), 'girada, llena la pantalla', (at(w // 2, h // 3), at(w // 2, h * 2 // 3))); shot('72-girada')
+    turn(1); time.sleep(2.5); _, at, w, h = pixels(); ok(red(at(w * 2 // 5, h // 2)) and blue(at(w * 3 // 5, h // 2)), 'y al tumbar la tableta se endereza'); shot('73-tumbada'); turn(0); time.sleep(2)
+    wide('Partidas'); bars(); tap('Sentido'); tap('Tira vertical (webtoon)'); time.sleep(2.5); shot('74-tira')
+    sh('input swipe 540 1700 540 500 600'); time.sleep(2); ok(pid(), 'en tira, las mitades van una debajo de otra'); shot('75-tira')
+    bars(); tap('Sentido'); tap('De derecha a izquierda (manga)'); time.sleep(1); wide('Enteras')
+    sh('input tap 1030 60'); time.sleep(2); ok(len(rec('annotations', lambda r: r.get('type') == 'mark')) == 1, 'pone un señalador en un capítulo sin descargar', [t for t, *_ in screen()][:14]); shot('75-senalador'); back()
+    # descargar y cancelar
+    go(); sh('input swipe 540 1500 540 1000 200'); at = see('Lento', 5, True); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('76-menu')
+    was = files(); tap('Descargar', exact=True); ok(see('Cancelar', 10, True), 'enseña cuánto lleva la descarga', [t for t, *_ in screen()][:14]); shot('77-bajando'); tap('Cancelar', exact=True)
+    ok(see('cancelada', 15) and files() == was, 'y se puede cancelar', files() - was)
+    at = see('Dobles', 5, True); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); tap('Descargar', exact=True)
+    ok(until(lambda: len(files()) == len(was) + 1, 40), 'descargado cuando se pide', files() - was)
+    b = rec('books', lambda r: r.get('chapter') == '/manga/2/1'); ok(len(b) == 1 and not b[0].get('online') and b[0].get('cfi'), 'y conserva por dónde iba', b)
+    k = rec('annotations', lambda r: r.get('type') == 'mark'); ok(len(k) == 1 and b and k[0]['book'] == b[0]['id'], 'y el señalador pasa al archivo', k)
+
+
+def usual(seed):
+    """Los fallos de los que más se quejan en Mihon, Kotatsu y otros lectores."""
+    seen = lambda: [t for t, *_ in screen()][:16]
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0'); adb('reverse', 'tcp:8099', 'tcp:8099')
+    tab('Fuentes'); tap('Fuente de prueba'); tap('Otros casos'); see('Cortada', 30, True); was = pid()
+    chapter('Vacío'); ok(see('ninguna página', 30), 'un capítulo sin páginas lo explica', seen()); shot('120-vacio')
+    # Android cierra el proceso de la web cuando falta memoria
+    if not TAB:  # hace falta ser root
+        tap('Abrir la web'); time.sleep(5); gone = sh("pkill -9 -f sandboxed_process; echo $?", check=False); time.sleep(3)
+        ok(pid() == was, f'si se cae la web, Lumbre sigue ({gone})', seen()); shot('121-web-caida')
+    for _ in range(4):
+        if see('Cortada', 2, True): break
+        back()
+    CONTROL('cortada', True); chapter('Cortada'); time.sleep(3); sh('input tap 80 1200'); ok(see('dañada', 20) and see('Reintentar', 2), 'una imagen que llega dañada lo dice', seen()); shot('122-danada')
+    CONTROL('cortada', False); tap('Reintentar'); time.sleep(4); ok(not see('dañada', 2) and page() == 2, 'y se puede pedir otra vez', seen())
+    # pantalla apagada, modo oscuro, letra grande y pantalla partida, sin perder la página
+    if not TAB: sh('input keyevent 223'); time.sleep(3); sh('input keyevent 224; wm dismiss-keyguard'); time.sleep(2); ok(page() == 2, 'sigue en su página al apagar y encender la pantalla', seen())
+    for what, on, off in [('modo oscuro', 'cmd uimode night yes', 'cmd uimode night no'), ('letra grande', 'settings put system font_scale 1.3', 'settings put system font_scale 1.0'), ('ventana pequeña', 'wm size 1080x1100', 'wm size reset'), ('otra densidad', 'wm density 300', 'wm density reset')] if not TAB else []:
+        sh(on); time.sleep(4); a = page(); sh(off); time.sleep(4); b = page(); ok(a == b == 2 and pid() == was, f'{what} a media lectura: ni se cierra ni pierde la página', (a, b, seen()))
+    # toques muy seguidos y salir a mitad del paso de página
+    sh('for i in 1 2 3 4 5 6; do input tap 80 1200; done; input keyevent 4'); time.sleep(4); ok(pid() == was, 'tocar muy rápido y salir no la cierra')
+    for _ in range(4):
+        if see('Menú', 2, True): break
+        back()
+    def go():
+        tab('Mi lista'); tap('Otros casos'); time.sleep(2)
+    go(); chapter('Cortada'); time.sleep(3)
+    for _ in range(2):
+        if page() != 3: sh('input tap 80 1200'); time.sleep(1.5)
+    time.sleep(2); back(); time.sleep(1); chapter('Cortada'); time.sleep(3); ok(page() == 1, 'un capítulo ya leído empieza por el principio', (page(), seen())); back(); time.sleep(1)
+    # dos capítulos con las mismas páginas son dos
+    for name in ('Aviso uno', 'Aviso dos'):
+        at = see(name, 5, True); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); tap('Descargar', exact=True); time.sleep(5)
+    b = until(lambda: [x for x in rec('books', lambda r: str(r.get('chapter')).startswith('/manga/3/') and not r.get('online')) if x['chapter'][-1] in '78'], 20); ok(b and len(b) == 2, 'dos capítulos iguales no se pisan', b)
+    # sin conexión se lee lo descargado, también después de cerrar
+    sh('svc wifi disable; svc data disable'); sh(f'am force-stop {PKG}; am start -W -n {PKG}/.MainActivity'); time.sleep(4); go(); shot('123-sin-red')
+    chapter('Aviso uno'); ok(page() == 1 and not see('conexión', 2), 'sin conexión se lee lo descargado', seen()); back(); sh('svc wifi enable; svc data enable')
+
+
+def damaged(seed):
+    """Archivos rotos: se dice y se sigue."""
+    import zipfile
+    d = OUT.parent / 'rotos'; d.mkdir(exist_ok=True)
+    cbz = (SAMPLES / 'comic.cbz').read_bytes(); pdf = (SAMPLES / 'quijote.pdf').read_bytes(); epub = (SAMPLES / 'quijote.epub').read_bytes()
+    (d / 'medio.cbz').write_bytes(cbz[:len(cbz) // 2]); (d / 'medio.pdf').write_bytes(pdf[:len(pdf) // 2]); (d / 'medio.epub').write_bytes(epub[:len(epub) // 2]); (d / 'vacio.epub').write_bytes(b''); (d / 'texto.pdf').write_bytes(b'esto no es un pdf' * 50)
+    with zipfile.ZipFile(SAMPLES / 'comic.cbz') as a, zipfile.ZipFile(d / 'pagina.cbz', 'w') as z:
+        for i, e in enumerate(sorted(a.namelist())): z.writestr(e, b'rota' * 40 if i == 1 else a.read(e))
+    with zipfile.ZipFile(d / 'sinfotos.cbz', 'w') as z: z.writestr('hola.txt', 'hola')
+    for f in sorted(d.iterdir()):
+        adb('push', str(f), '/sdcard/Download/' + f.name); sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/{f.name}'", check=False)
+    time.sleep(3); was = pid()
+    for f in sorted(d.iterdir()):
+        open_file(f.name); time.sleep(5); shot(f'80-{f.name}'); l = [t[:70] for t, *_ in screen()][-6:]; print('    ', f.name, l)
+        if f.name in ('medio.cbz', 'medio.epub'): ok(any('dañado' in t for t in l), f'{f.name}: lo explica', l)
+        if f.name == 'pagina.cbz':
+            sh('input tap 1000 1200'); time.sleep(2); shot('81-pagina-rota'); sh('input tap 1000 1200'); time.sleep(1.5); ok(page() == 3, 'una página dañada no impide seguir', page())
+        ok(pid() == was, f'{f.name}: no se cierra')
+        for _ in range(4):
+            if see('Menú', 2, True): break
+            back()
+    # borrar el archivo de un libro mientras no se mira
+    for i in rec('books', lambda r: r.get('name') == 'comic.cbz')[:1]:
+        sh(f"rm {DATA}/files/libros/{i['id']}"); section('Libros'); time.sleep(1); open_book = see('comic', 5)
+        if open_book: sh(f'input tap {open_book[0]} {open_book[1]}'); time.sleep(3); shot('82-sin-archivo'); ok(pid() == was, 'un libro sin su archivo no la cierra')
+
+
+def extensions(seed):
+    """Actualizar, comparar y cambiar de fuente, extensiones abandonadas y las que trae Mihon."""
+    adb('reverse', 'tcp:8099', 'tcp:8099')
+    ext = pathlib.Path(os.environ.get('EXTENSION', 'extension'))
+    seen = lambda: [t for t, *_ in screen()][:24]
+    tab('Extensiones'); ok(see('Instaladas', 30), 'enseña las extensiones', seen())
+    CONTROL('version', True); tap('Actualizar lista')
+    ok(see('Con actualización', 40), 'avisa de una versión nueva', seen()); ok(see('Extensiones (1)', 5), 'y la cuenta en la pestaña', seen()); shot('90-actualizar')
+    ok(see('1.6.1', 3), 'sin instalarla sola'); tap('Actualizar', exact=True)
+    ok(until(lambda: see('1.6.2', 1) and not see('Con actualización', 1), 60), 'y se actualiza cuando se pide', seen()); shot('91-actualizada')
+    # comparar y cambiar de fuente
+    tab('Mi lista'); tap('La espada de papel'); time.sleep(2); tap('Capítulo 1', exact=True); time.sleep(3); back(); time.sleep(1)
+    tap('Cambiar de fuente'); at = see('Fuente segunda', 40); ok(at and see('Va 1 por delante', 5), 'compara las fuentes', seen()); shot('92-comparar')
+    tap('Fuente segunda'); tap('Ver la misma página en las dos'); ok(until(lambda: len([t for t, *_ in screen() if 'Página 1 de 3' in t]) == 2, 30), 'la misma página en las dos', seen()); shot('93-pareja')
+    tap('Página siguiente', exact=True); ok(until(lambda: len([t for t, *_ in screen() if 'Página 2 de 3' in t]) == 2, 20), 'y pasan a la vez', seen()); back()
+    before = rec('mangas', lambda r: 'espada' in r['title'])[0]
+    tap('Fuente segunda'); tap('Pasar a esta fuente'); time.sleep(2); shot('94-confirmar'); last('Cambiar de fuente'); time.sleep(3); shot('94-pasada')
+    l = rec('mangas', lambda r: 'espada' in r['title']); ok(len(l) == 1 and l[0]['sourceName'].startswith('Fuente segunda') and len(l[0]['read']) >= len(before['read']) and l[0].get('cats') == before.get('cats'), 'cambia de fuente sin perder lo leído', l)
+    back(); ok(see('Mi lista', 5), 'atrás lleva a la lista', seen())
+    # el repositorio la retira
+    CONTROL('retirada', True); tab('Extensiones'); tap('Actualizar lista'); ok(see('Sin mantenimiento', 40), 'avisa de una abandonada', seen()); shot('95-abandonada')
+    tab('Mi lista'); tap('La espada de papel'); ok(see('Nadie mantiene ya esta fuente', 15), 'y lo dice en la ficha', seen()); shot('96-ficha'); back()
+    # varios a la vez: vuelve a la primera
+    at = see('Avisos', 5); sh(f'input swipe 950 {at[1]} 250 {at[1]} 300'); time.sleep(1)
+    tap('Cambiar de fuente'); tap('Abandonadas'); tap('Todos ('); shot('97-varios'); tap('Buscar 1', exact=True)
+    ok(see('→ Fuente de prueba', 40), 'busca varios a la vez', seen()); time.sleep(2); shot('98-resultado')
+    ok(see('Pasar', 3, True), 'y no marca solo el que pierde capítulos', seen()); tap('La espada de papel'); tap('Pasar 1', exact=True); time.sleep(1); last('Pasar')
+    ok(until(lambda: rec('mangas', lambda r: 'espada' in r['title'])[0]['sourceName'].startswith('Fuente de prueba'), 20), 'pasa los elegidos', seen()); back()
+    # la que instaló Mihon en el sistema
+    CONTROL('retirada', False); tab('Extensiones'); tap('Actualizar lista'); time.sleep(3); tap('Quitar', exact=True); time.sleep(1); shot('99-quitar')
+    last('Quitar'); time.sleep(2)
+    adb('install', '-r', str(ext / 'prueba.apk')); section('Libros'); tab('Extensiones')
+    ok(see('de Mihon en este dispositivo', 20), 've la extensión de Mihon', seen()); shot('100-mihon'); tap('Traerlas'); time.sleep(1); shot('101-traer'); at = next(t for t, *_ in screen() if t.startswith('Traer (')); tap(at)
+    ok(see('Traídas: ', 60) or see('Instaladas', 10), 'la trae', seen()); time.sleep(2); shot('102-traida')
+    tab('Fuentes'); tap('Fuente de prueba'); ok(see('La espada de papel', 30), 'y funciona', seen()); back()
+    adb('install', '-r', str(ext / 'prueba2.apk'))
+    tab('Extensiones'); tap('Actualizar lista'); time.sleep(5); ok(see('1.6.2', 20), 'cuando Mihon la actualiza, aquí también', seen())
+    adb('uninstall', 'eu.kanade.tachiyomi.extension.es.prueba'); tab('Fuentes'); ok(see('Fuente segunda', 20), 'y sigue aunque se quite de Mihon', seen()); shot('103-sin-mihon')
+
+
+def records(seed):
+    """Documentos aparte, carátulas, series y autores."""
+    import zipfile
+    seen = lambda: [t for t, *_ in screen()][:24]
+    d = OUT.parent / 'fichas'; d.mkdir(exist_ok=True)
+    def novela(file, title, author):
+        with zipfile.ZipFile(SAMPLES / 'quijote.epub') as a, zipfile.ZipFile(d / file, 'w') as z:
+            for e in a.infolist():
+                b = a.read(e)
+                if e.filename.endswith('.opf'):
+                    t = b.decode(); t = re.sub(r'(<dc:title[^>]*>)[^<]*', lambda m: m[1] + title, t); t = re.sub(r'(<dc:creator[^>]*>)[^<]*', lambda m: m[1] + author, t); t = re.sub(r'<meta[^>]*(belongs-to-collection|collection-type|group-position|calibre:series)[^>]*?(/>|>[^<]*</meta>)', '', t); b = t.encode()
+                z.writestr(e, b)
+    novela('a.epub', 'Discworld 01 - El color de la magia', 'Pratchett, Terry'); novela('b.epub', 'Discworld 02 - La luz fantástica', 'Terry Pratchett'); novela('Fahrenheit 451 - Ray Bradbury.epub', 'Fahrenheit 451', 'Administrador')
+    (d / 'Recibo de la luz.txt').write_text('Total: 30 euros\n' * 20, encoding='utf-8')
+    for f in sorted(d.iterdir()):
+        give(f)
+    time.sleep(3)
+    for f in sorted(d.iterdir()):
+        k = logged(); open_file(f.name); opened(k); time.sleep(1); back(); time.sleep(1)
+    by = {b['name']: b for b in rec('books')}
+    ok(by['Fahrenheit 451 - Ray Bradbury.epub']['author'] == 'Ray Bradbury' and by['a.epub']['author'] == 'Terry Pratchett', 'autores de verdad', [(b['name'], b['author']) for b in by.values()])
+    section('Documentos'); ok(see('Recibo de la luz', 10), 'el recibo está en Documentos', seen()); ok(not see('Discworld', 2), 'y los libros no'); shot('110-documentos')
+    at = see('Recibo de la luz'); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('111-menu'); tap('Es un libro'); time.sleep(2)
+    section('Libros'); at = None
+    for _ in range(5):
+        if see('Recibo de la luz', 2): at = True; break
+        sh('input swipe 500 1600 500 700 300'); time.sleep(1)
+    ok(at, 'lo que se mueve a mano se queda', seen())
+    section('Series'); ok(see('una serie más', 15), 'propone la serie', seen()); shot('112-series'); tap('Ver', exact=True); time.sleep(1); shot('113-propuesta')
+    ok(see('Discworld', 5) and not see('Fahrenheit', 1), 'solo la que lo es', seen()); tap('Guardar 1'); time.sleep(3)
+    b = rec('books', lambda r: r.get('series') == 'Discworld'); ok(sorted(x['seriesPos'] for x in b) == ['1', '2'], 'y la guarda con sus números', b); shot('114-serie')
+    ok(not any('espada' in t for t in seen()), 'los mangas no salen en Series', seen()); section('Autores'); time.sleep(1); shot('115-autores'); ok(see('Terry Pratchett', 10), 'los autores se juntan', seen())
+    # una página como carátula, y volver a la original
+    open_file('comic.cbz'); time.sleep(4); sh('input tap 1000 1200'); time.sleep(2); i = rec('books', lambda r: r.get('name') == 'comic.cbz')[0]['id']
+    cover = lambda: sh(f'md5sum {DATA}/files/portadas/{i}* 2>/dev/null || find {DATA}/files -name "{i}*" -path "*ortada*" -exec md5sum {{}} \\;', check=False)
+    was = cover(); bars(); tap('Más'); time.sleep(1); shot('116-mas')
+    for _ in range(4):
+        if see('Usar esta página como carátula', 1): break
+        sh('input swipe 540 1900 540 1200 250'); time.sleep(.8)
+    tap('Usar esta página como carátula'); ok(until(lambda: rec('books', lambda r: r['id'] == i)[0].get('cov'), 10), 'usa la página como carátula', seen()); print('     ', was, '->', cover()); back(); time.sleep(1)
+    section('Leyendo ahora'); at = see('comic', 10); sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1); shot('117-caratula'); tap('Carátula', exact=True); tap('Volver a la original'); time.sleep(2)
+    ok(rec('books', lambda r: r['id'] == i)[0].get('cov') == 0, 'y vuelve a la original'); shot('118-original')
+
+
+def cloud():
+    adb('reverse', 'tcp:1521', 'tcp:1521')
+    urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:1521/nativa/', headers={'Authorization': 'Basic cHJ1ZWJhOnBydWViYQ=='}, method='MKCOL')).read()
+    section('Sincronización y copias')
+    shot('12-sincronizar')
+    tap('Otro WebDAV')
+    for label, value in [('Dirección WebDAV', 'http://127.0.0.1:1521/nativa'), ('Usuario', 'prueba'), ('Contraseña de aplicación', 'prueba')]:
+        tap(label)
+        sh(f"input text '{value}'")
+        time.sleep(1)
+        if label.startswith('Dir') and not see(value, 2):  # el emulador a veces se come letras
+            sh('input keyevent 123'); sh('input keyevent ' + ' '.join(['67'] * 60)); sh(f"input text '{value}'"); time.sleep(1)
+    sh('input keyevent 111')  # esconde el teclado
+    time.sleep(1)
+    tap('Conectar', exact=True)
+    tap('Continuar', 10)
+    ok(see('Todo está sincronizado', 60) or see('Última vez', 30), 'sincroniza con un WebDAV', [t for t, *_ in screen()])
+    shot('13-sincronizado')
+    section('Dispositivo y nube')
+    time.sleep(2)
+    shot('14-lugares')
+
+
+def closed_app():
+    """Con la app cerrada, encuentra un capítulo y avisa."""
+    section('Manga')
+    tap('Mi lista')
+    tap('Avisos')
+    tap('Solo los que yo elija') if see('Solo los que yo elija', 5) else None
+    shot('15-avisos')
+    if see('Todos, cada día', 3):
+        tap('Todos, cada día')
+    back()
+    back()
+    urllib.request.urlopen('http://127.0.0.1:8099/nuevo').read()
+    sh('input keyevent 3')
+    time.sleep(4)
+    sh(f'am kill {PKG}')
+    time.sleep(3)
+    ok(not sh(f'pidof {PKG}', check=False), 'la app queda cerrada')
+    # dos días después: hoy ya lo ha mirado
+    sh('settings put global auto_time 0')
+    sh(f'date @{int(time.time()) + 2 * 86400}')
+    note = ''
+    for i in range(20):
+        jobs = set(re.findall(rf'JOB #u0a\d+/(\d+):[^\n]*{re.escape(PKG)}', sh('dumpsys jobscheduler', check=False)))
+        for x in jobs:
+            sh(f'cmd jobscheduler run -f {PKG} {x}', check=False)
+        time.sleep(5)
+        note = sh(f"dumpsys notification --noredact | grep -A60 'pkg={PKG}' | grep -E 'android.(title|text)='", check=False)
+        if 'Capítulo 4' in note:
+            break
+    ok('La espada de papel' in note and 'Capítulo 4' in note, 'avisa de un capítulo nuevo con la app cerrada', note or sh(f'dumpsys jobscheduler | grep -A25 {PKG} | head -60', check=False))
+    sh(f'am start -W -n {PKG}/.MainActivity')
+
+
+def step(f, *a):
+    try:
+        return f(*a)
+    except Exception as e:
+        ok(False, f'{f.__name__}: interrumpida', f'{type(e).__name__}: {e}')
+        shot(f'error-{f.__name__}')
+        sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity', check=False); time.sleep(3)
+
+
+def tablet():
+    """La copia de pruebas, vacía, con la extensión de prueba y un manga seguido."""
+    global KX, KY
+    w, h = map(int, re.findall(r'Physical size: (\d+)x(\d+)', sh('wm size'))[0]); KX, KY = w / 1080, h / 2400
+    adb('uninstall', PKG, check=False); print(adb('install', '-r', '-g', NEW, timeout=300)); adb('reverse', 'tcp:8099', 'tcp:8099')
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0'); sh(f'am start -W -n {PKG}/.MainActivity'); time.sleep(6); shot('0-copia')
+    for t in ('Ahora no', 'Cerrar'):
+        if see(t, 2, True): tap(t, exact=True)
+    tab('Extensiones'); tap('Añadir repositorio', exact=True); time.sleep(1); tap('Dirección del repositorio'); sh("input text 'http://127.0.0.1:8099/index.json'"); time.sleep(1); tap('Continuar', exact=True); time.sleep(1); last('Añadir')
+    ok(see('Prueba', 30, True), 'añade un repositorio'); shot('0-repo'); tap('Instalar', exact=True); ok(until(lambda: see('Instaladas', 1), 40), 'e instala una extensión'); time.sleep(2)
+    tab('Fuentes'); tap('Fuente de prueba'); tap('La espada de papel'); see('Capítulo 3', 30); tap('Seguir', exact=True); time.sleep(2); back(); back()
+    ok(len(rec('mangas')) == 1, 'y sigue un manga')
+
+
+def main():
+    if TAB:
+        turn = sh('settings get system accelerometer_rotation; settings get system user_rotation').split(); wifi = sh('settings get global wifi_on').strip(); mobile = sh('settings get global mobile_data', check=False).strip()
+        try:
+            step(tablet)
+            for x in PART.split(','):
+                step({'enlinea': online, 'extensiones': extensions, 'fichas': records, 'comunes': usual}[x], {})
+        finally:
+            sh(f'settings put system user_rotation {turn[1]}; settings put system accelerometer_rotation {turn[0]}')
+            sh('svc wifi ' + ('enable' if wifi != '0' else 'disable'), check=False); sh('svc data ' + ('enable' if mobile != '0' else 'disable'), check=False)
+            sh('rm -f /data/local/tmp/u.xml'); adb('uninstall', 'eu.kanade.tachiyomi.extension.es.prueba', check=False); adb('reverse', '--remove', 'tcp:8099', check=False)
+        return
+    adb('root', check=False)
+    time.sleep(4)
+    adb('wait-for-device')
+    adb('uninstall', PKG, check=False)
+    sh('settings put secure immersive_mode_confirmations confirmed')  # el cartel de Android sobre la pantalla completa
+    sh('mkdir -p /sdcard/Download')
+    for f in SAMPLES.iterdir():
+        if f.stat().st_size < 30e6:
+            adb('push', str(f), '/sdcard/Download/' + f.name)
+            sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/{f.name}'", check=False)
+    adb('reverse', 'tcp:8099', 'tcp:8099')
+    sh('settings put global hide_error_dialogs 1')  # «la interfaz del sistema no responde» taparía la app
+    quiet(200)  # recién arrancado, Android está ocupado y a veces reinicia los servicios de Google
+    if PART == 'novedades':
+        others()
+    if PART == 'motores':
+        step(engines)
+    elif PART != 'antiguo':
+        seed = old_app(PART == 'traslado')
+        step(moved, seed, PART == 'traslado')
+        if PART == 'traslado':
+            step(measure, 'nativa', '.MainActivity')
+        elif PART == 'perfil':
+            step(profiles)
+        elif PART == 'novedades':
+            step(fresh, seed)
+        elif PART == 'lectura':
+            step(reading, seed)
+        elif PART == 'formatos':
+            step(formats, seed)
+        elif PART == 'manga':
+            step(manga, seed)
+        elif PART == 'giros':
+            step(turning, seed)
+        elif PART == 'enlinea':
+            step(online, seed)
+        elif PART == 'rotos':
+            step(damaged, seed)
+        elif PART == 'comunes':
+            step(usual, seed)
+        elif PART == 'extensiones':
+            step(extensions, seed)
+        elif PART == 'fichas':
+            step(records, seed)
+        else:
+            step(cloud)
+            step(closed_app)
+    else:  # un WebView tan viejo no abre la 0.3: solo se comprueba lo que no depende de él
+        adb('install', '-g', NEW, timeout=300)
+        print(sh(f'am start -W -n {PKG}/.MainActivity'))
+        time.sleep(5); shot('1-arranque')
+        for n in ['quijote.pdf', 'comic.cbz', 'quijote.epub']:
+            sh(f"am start -W -a android.intent.action.VIEW -t application/octet-stream -d 'file:///sdcard/Download/{n}' -n {PKG}/.MainActivity", check=False)
+            time.sleep(6); shot(f'2-{n}'); back()
+        ok(len(rec('books')) == 3, 'añade los tres libros', [b.get('name') for b in rec('books')])
+
+
+try:
+    main()
+except Exception as e:
+    traceback.print_exc()
+    ok(False, f'interrumpida: {e}')
+    shot('error')
+print('MEDIDAS', json.dumps(numbers, ensure_ascii=False, indent=1))
+crash = adb('logcat', '-b', 'crash', '-d', check=False)
+ok(PKG not in crash, 'la app no se ha cerrado sola', crash[:7000])
+if not all(results) and not TAB:
+    print(adb('shell', "logcat -d | grep -iE 'lumbre|WM-WorkerWrapper|chromium' | tail -120", check=False)[-14000:])
+if not TAB: print('REGISTRO', sh('getprop ro.build.version.sdk'), sh('logcat -d -v time -s Lumbre:I | tail -60', check=False)[-6000:])
+print(f'{sum(results)} de {len(results)} correctas')
+sys.exit(0 if all(results) else 1)
