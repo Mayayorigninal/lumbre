@@ -57,7 +57,7 @@ Objetivo: que gaste lo mínimo en un móvil ARM modesto (debe ir en Android 8 co
 - `gh workflow run nativa-emulador.yml --ref <rama> [-f partes="lectura manga"]` (`tools/nativa_test.py`) instala la 0.3, la llena, pone la nueva encima y
   comprueba traslado, lectura, formatos, manga, nube y avisos, y Android 8.1. Pruebas duras: `giros` (girar en todo), `enlinea` (web lenta, rota o sin red; cierre a la fuerza), `rotos` (archivos dañados);
   `comunes` (los fallos de los que más se quejan en Mihon, Kotatsu y otros lectores);
-  además `extensiones` (actualizar, comparar, abandonadas, traer de Mihon) y `fichas` (documentos, series, carátulas), y `seleccion` (marcar varios y no ocultar sin querer); mide las dos y guarda capturas. Usa el último APK compilado.
+  además `extensiones` (actualizar, comparar, abandonadas, traer de Mihon) y `fichas` (documentos, series, carátulas), `seleccion` (marcar varios mangas y no ocultar sin querer) y `series` (marcar libros y ordenar una serie arrastrando); mide las dos y guarda capturas. Usa el último APK compilado.
   Mirar siempre las capturas.
 - Cuánto tarda en abrirse cada libro: `adb logcat -s Lumbre`. Para leer la traza de un cierre: artefacto `mapa-r8` de la misma compilación.
 - `-f partes=perfil` dice en qué se va el procesador al arrancar y al deslizar. En el emulador, más del 90 % es su tarjeta gráfica simulada

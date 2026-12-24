@@ -1127,7 +1127,6 @@ def closed_app():
 def choose(seed):
     """Seleccionar varios mangas y varios libros, y que nada desaparezca de la lista sin querer."""
     seen = lambda: [t for t, *_ in screen()][:40]
-    hold = lambda name: (lambda at: (sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'), time.sleep(1.2)))(see(name, 15))
     mangas = lambda: {m['title']: m for m in rec('mangas')}
     adb('reverse', 'tcp:8099', 'tcp:8099')
     hidden = lambda: next((r['value'].get('hidden') or [] for r in rec('prefs') if r['id'] == 'manga'), [])
@@ -1158,13 +1157,14 @@ def choose(seed):
     ok(see('Otra historia', 5) and mangas()['Otra historia']['cats'] == ['Pendientes'], 'deshacer los devuelve como estaban', {k: m.get('cats') for k, m in mangas().items()})
     hold('Otra historia'); pick_chip('Ocultar'); time.sleep(1); shot('136-ocultos'); time.sleep(9); ok(not see('Otra historia', 1), 'y deja de verse', seen()); tap('Buscar', exact=True); sh("input text 'historia'"); time.sleep(2); shot('137-buscar')
     ok(see('Mirar también en las ocultas', 5), 'el buscador dice dónde puede estar', seen()); tap('Mirar también en las ocultas'); ok(see('Otra historia', 5), 'y lo encuentra', seen()); shot('138-encontrado')
-    hold('Otra historia'); pick_chip('Dejar de ocultar'); time.sleep(2); ok(mangas()['Otra historia']['cats'] == ['Pendientes'], 'vuelve a la lista', mangas()['Otra historia']['cats']); back(); back()
-    for _ in range(3):
-        if see('Menú', 2, True): break
-        back()
-    # libros
+    hold('Otra historia'); pick_chip('Dejar de ocultar'); time.sleep(2); ok(mangas()['Otra historia']['cats'] == ['Pendientes'], 'vuelve a la lista', mangas()['Otra historia']['cats'])
+
+
+def choose_books(seed):
+    """Lo mismo con libros y series, y ordenar una serie arrastrando."""
+    seen = lambda: [t for t, *_ in screen()][:40]
     by = lambda: {b['title']: b for b in rec('books', lambda b: not b.get('manga'))}
-    section('Libros'); time.sleep(1); shot('139-libros'); names = [t for t, *_ in screen() if t in by()][:2]; print('     ', names)
+    section('Libros'); time.sleep(1); shot('139-libros'); known = by(); names = list(dict.fromkeys(t for t, *_ in screen() if t in known))[:2]; print('     ', names)
     hold(names[0]); tap(names[1], exact=True); ok(see('2 seleccionados', 5), 'los libros se seleccionan', seen()); shot('140-libros')
     pick_chip('Serie'); time.sleep(1); shot('141-serie'); tap('Serie nueva'); sh("input text 'Mi serie'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2)
     ok(all(by()[n].get('series') == 'Mi serie' for n in names), 'dos libros a una serie nueva', [by()[n].get('series') for n in names])
@@ -1172,7 +1172,7 @@ def choose(seed):
     ok(all(by()[n].get('author') == 'Ana Ruiz' for n in names), 'el autor de los dos a la vez', [by()[n].get('author') for n in names])
     # ordenar la serie: mantener pulsado, arrastrar y soltar
     section('Series'); time.sleep(1); tap('Mi serie', exact=True); time.sleep(1); shot('141b-serie')
-    in_order = lambda: [t for t, x, y in sorted(screen(), key=lambda e: (e[2], e[1])) if t in names]
+    in_order = lambda: list(dict.fromkeys(t for t, x, y in sorted(screen(), key=lambda e: (e[2], e[1])) if t in names))
     was = in_order(); a, b = see(was[0], 5, True), see(was[1], 5, True); ok(len(was) == 2, 'la serie enseña sus dos libros', seen())
     drop = lambda: sh(f'input draganddrop {a[0]} {a[1]} {b[0]} {b[1] + 120} 1500')
     drop(); time.sleep(1); shot('141c-arrastrado'); tap('Deshacer', exact=True); time.sleep(2); ok(in_order() == was, 'arrastrar se puede deshacer', in_order())
@@ -1183,6 +1183,13 @@ def choose(seed):
     tap('Deshacer', exact=True); time.sleep(2); ok(not any(by()[n].get('trash') for n in names) and see('Mi serie', 3), 'la papelera se deshace')
     hold('Mi serie'); pick_chip('Papelera'); time.sleep(1); ok(all(by()[n].get('trash') for n in names), 'a la papelera juntos'); section('Papelera'); hold(names[0]); tap(names[1], exact=True); pick_chip('Restaurar'); time.sleep(2); ok(not any(by()[n].get('trash') for n in names), 'y restaurados juntos'); section('Series'); time.sleep(1)
     hold('Mi serie'); sh('input keyevent 4'); time.sleep(1); ok(not see('seleccionado', 1) and see('Mi serie', 2), 'atrás quita la selección sin salir', seen())
+
+
+def hold(name):
+    at = see(name, 15, True)
+    if not at:
+        raise RuntimeError(f'no se ve «{name}»: {[t for t, *_ in screen()][:40]}')
+    sh(f'input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900'); time.sleep(1.2)
 
 
 def pick_chip(name):
@@ -1276,6 +1283,8 @@ def main():
             step(extensions, seed)
         elif PART == 'seleccion':
             step(choose, seed)
+        elif PART == 'series':
+            step(choose_books, seed)
         elif PART == 'fichas':
             step(records, seed)
         else:
