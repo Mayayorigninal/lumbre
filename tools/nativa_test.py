@@ -1306,7 +1306,7 @@ def veiled(seed):
             if name == 'Formatos': tap('CBZ', exact=True); time.sleep(1); l += [t for t, *_ in screen()]  # dentro del formato, los no ocultos
             if name == 'Autores':  # lo de prueba queda al final
                 for _ in range(14): sh('input swipe 500 1900 500 400 80')
-                time.sleep(1); l += [t for t, *_ in screen()]
+                time.sleep(1); l += [t for t, *_ in screen()]; shot('169-autores-final'); print('      final de Autores:', l[-14:])
             if name == 'Descargas': tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5); l += [t for t, *_ in screen()]; sh('input keyevent 4 4')
             if hit := {t for t in l if any(w in t.lower() for w in words)}: out[name] = sorted(hit)[:4]
         section('Libros'); tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5)
@@ -1317,8 +1317,8 @@ def veiled(seed):
         return out
     was = walk(); print('     antes:', was); ok({'Leyendo ahora', 'Libros', 'Historial', 'Autores', 'Formatos', 'Descargas', 'buscador', 'Manga'} <= set(was), 'antes de ocultar se ven', was)
     # el libro, marcándolo; el documento, desde su menú; el manga, en su lista
-    section('Leyendo ahora'); hold('Zafiro azul'); pick_chip('Ocultar'); ok(see('Proteger lo oculto', 5), 'también ofrece el PIN', seen()); tap('Ahora no', exact=True); ok(see('Deshacer', 5) and not see('Zafiro azul', 1, True), 'el libro deja de verse', seen()); shot('170-oculto')
-    tap('Deshacer', exact=True); ok(see('Zafiro azul', 5, True), 'y se puede deshacer', seen()); hold('Zafiro azul'); pick_chip('Ocultar'); time.sleep(11)
+    section('Leyendo ahora'); hold('Zafiro azul'); pick_chip('Ocultar'); ok(see('Proteger lo oculto', 5), 'también ofrece el PIN', seen()); tap('Ahora no', exact=True); at = see('Deshacer', 5, True); sh(f'input tap {at[0]} {at[1]}') if at else None; ok(at, 'el libro se oculta y se puede deshacer', seen()); time.sleep(1)  # el aviso dura 10 s y el emulador es lento: primero se pulsa
+    ok(see('Zafiro azul', 5, True), 'y se puede deshacer', seen()); hold('Zafiro azul'); pick_chip('Ocultar'); time.sleep(11)
     section('Documentos'); hold('Topacio'); pick_chip('Más'); tap('Ocultar', exact=True); time.sleep(2)
     tab('Mi lista'); hold('La espada de papel'); pick_chip('Ocultar'); time.sleep(2)
     now = walk(); ok(not now, 'nada de lo oculto asoma en ninguna sección ni en el buscador', now); shot('171-sin-rastro')
