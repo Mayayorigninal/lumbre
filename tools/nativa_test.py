@@ -1433,7 +1433,7 @@ def hold(name):
 
 def pick_chip(name):
     """Un botón de la barra de selección, que se desliza."""
-    for _ in range(6):
+    for _ in range(12):
         l = screen(); bar = [y for t, _, y in l if 'seleccionado' in t][-1:]  # los libros de la lista tienen botones que se llaman igual
         at = [(x, y) for t, x, y in l if t == name and 0 < x < 1080 and (not bar or y > bar[0])]
         if at:
@@ -1484,7 +1484,7 @@ def main():
     adb('wait-for-device')
     adb('uninstall', PKG, check=False)
     sh('settings put secure immersive_mode_confirmations confirmed')  # el cartel de Android sobre la pantalla completa
-    sh('mkdir -p /sdcard/Download')
+    until(lambda: 'listo' in sh('mkdir -p /sdcard/Download && echo listo', check=False), 60)  # recién encendido, el emulador a veces aún no tiene la tarjeta
     for f in SAMPLES.iterdir():
         if f.stat().st_size < 30e6:
             adb('push', str(f), '/sdcard/Download/' + f.name)

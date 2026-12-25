@@ -77,7 +77,7 @@ class Estado(val app: Lumbre, val scope: CoroutineScope) {
     fun start() {
         moveIn()
         app.scope.launch { if (app.traslado.pending) return@launch; db.renew(); app.manga.tidyRead(); delay(3000); app.tareas.resume() }
-        app.scope.launch { delay(6000); if (!app.traslado.pending) app.lib.review { app.reading || !app.visible } }
+        app.scope.launch { delay(6000); while (app.traslado.pending) delay(3000); app.lib.review { app.reading || !app.visible } }
         app.manga.tell = { t -> scope.launch { toast(t) } }
         scope.launch {
             db.version.collectLatest {

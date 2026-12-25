@@ -33,7 +33,7 @@ class FichasTest {
         val g = names(l).single(); assertEquals("Fyodor Dostoevsky", g[0]); assertEquals(setOf("Fyodor Dostoevsky", "Fiódor Dostoyevski", "Dostoevsky", "Fyodor", "Фёдор Достоевский"), g.toSet())
         assertEquals(4, names(l.map { if (it.name == "Fyodor") f("Fyodor", "Otro libro") else it }).single().size, "un nombre de pila suelto no basta")
         assertEquals(3, names(l, setOf(pairOf("Fyodor Dostoevsky", "Dostoevsky"), pairOf("Fyodor Dostoevsky", "Fyodor"))).single().size)
-        assertEquals(emptyList(), names(listOf(f("Juan García"), f("José García"), f("J. García"), f("García")))); assertEquals(emptyList(), names(listOf(f("Homero"), f("Platón"), f("Autor 1"), f("Autor 10"))))
+        assertEquals(emptyList(), names(listOf(f("Juan García"), f("José García"), f("J. García"), f("García")))); assertEquals(emptyList(), names(listOf(f("Homero"), f("Platón"), f("Autor 1"), f("Autor 10"), f("1821-1881"), f("1821, 1881"), f("Fjodor (1821-1881)"))))
         val many = (0 until 800).map { f("Nombre${it / 26 / 26}x Apellido${'a' + it % 26}${'a' + it / 26 % 26}z", "t$it") }; val t = System.nanoTime(); circles(many); assertTrue((System.nanoTime() - t) / 1_000_000 < 4000, "800 autores")
         assertEquals("Fyodor Dostoevsky", inLatin("Фёдор Михайлович Достоевский", listOf("F. M. Dostoevsky", "Fyodor Dostoevsky", "DOSTOEVSKY", "Andrew MacAndrew", "Fyodor Dostoevsky", "Fiodor Dostoievski"))); assertEquals("村上春樹", inLatin("村上春樹", listOf("Haruki Murakami")))
     }

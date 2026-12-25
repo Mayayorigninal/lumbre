@@ -103,7 +103,7 @@ class Firma(val name: String, val titles: List<String>)
 /** Los nombres que parecen de una misma persona, el mejor escrito primero. */
 fun circles(l: List<Firma>, not: Set<String> = emptySet()): List<List<Firma>> {
     class En(val f: Firma, val n: Nombre) { val titles by lazy { f.titles.mapTo(HashSet(), ::bareTitle) } }
-    val all = l.map { En(it, Nombre(it.name)) }; val out = ArrayList<ArrayList<En>>()
+    val all = l.filter { f -> f.name.none(Char::isDigit) || !isNobody(people(f.name).ifEmpty { "0" }) }.map { En(it, Nombre(it.name)) }; val out = ArrayList<ArrayList<En>>()
     fun apart(a: En, g: List<En>) = not.isNotEmpty() && g.any { pairOf(a.f.name, it.f.name) in not }
     // de los nombres más completos a los menos: una «J. García» que sirve para dos personas no se junta con ninguna
     for (e in all.filter { it.n.parts.size > 1 }.sortedWith(compareByDescending<En> { it.n.whole }.thenByDescending { it.f.titles.size })) {
