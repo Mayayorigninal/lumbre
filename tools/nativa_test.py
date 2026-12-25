@@ -125,7 +125,7 @@ def section(name):
     for way in (0, 1, 1, -1, -1):  # el menú no cabe entero
         if way:
             sh(f'input swipe 300 {1700 if way > 0 else 700} 300 {500 if way > 0 else 1900} 300'); time.sleep(1)
-        at = [(x, y) for t, x, y in screen() if t == name and y > 230]  # arriba está el título de la sección abierta
+        at = [(x, y) for t, x, y in screen() if t == name and y > 160]  # arriba está el título de la sección abierta
         if at: break
     if not at: raise RuntimeError(f'no está la sección «{name}»: {[t for t, *_ in screen()][:40]}')
     sh(f'input tap {at[0][0]} {at[0][1]}'); time.sleep(1.2)
@@ -1006,7 +1006,10 @@ def extensions(seed):
     CONTROL('retirada', True); tab('Extensiones'); tap('Actualizar lista'); ok(see('Sin mantenimiento', 40), 'avisa de una abandonada', seen()); shot('95-abandonada')
     tab('Mi lista'); tap('La espada de papel'); ok(see('Nadie mantiene ya esta fuente', 15), 'y lo dice en la ficha', seen()); shot('96-ficha'); back()
     # varios a la vez: vuelve a la primera
-    at = see('Avisos', 5); sh(f'input swipe 950 {at[1]} 250 {at[1]} 300'); time.sleep(1)
+    at = see('Avisos', 5)
+    for _ in range(4):
+        if see('Cambiar de fuente', 1, True): break
+        sh(f'input swipe 950 {at[1]} 250 {at[1]} 300'); time.sleep(1)
     tap('Cambiar de fuente'); tap('Abandonadas'); tap('Todos ('); shot('97-varios'); tap('Buscar 1', exact=True)
     ok(see('→ Fuente de prueba', 40), 'busca varios a la vez', seen()); time.sleep(2); shot('98-resultado')
     ok(see('Pasar', 3, True), 'y no marca solo el que pierde capítulos', seen()); tap('La espada de papel'); tap('Pasar 1', exact=True); time.sleep(1); last('Pasar')
