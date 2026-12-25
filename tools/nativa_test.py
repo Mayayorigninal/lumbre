@@ -1035,7 +1035,7 @@ def extensions(seed):
     ok(see('Pasar', 3, True), 'y no marca solo el que pierde capítulos', seen()); tap('La espada de papel'); tap('Pasar 1', exact=True); time.sleep(1); last('Pasar')
     ok(until(lambda: rec('mangas', lambda r: 'espada' in r['title'])[0]['sourceName'].startswith('Fuente de prueba'), 20), 'pasa los elegidos', seen()); back()
     tab('Mi lista'); tap('La espada de papel'); ok(see('Descargados de Fuente segunda', 15), 'lo descargado de la fuente anterior sigue a la vista', seen()); shot('98-resto')
-    tap('Capítulo 4', exact=True); ok(until(lambda: see('Capítulo 4', 1) and not see('Descargados de', 1), 20), 'y se puede leer', seen()); shot('98-leido'); back(); back()
+    tap('Capítulo 4', exact=True); ok(see('1 de 3', 20), 'y se puede leer', seen()); shot('98-leido'); back(); back()
     # la que instaló Mihon en el sistema
     CONTROL('retirada', False); tab('Extensiones'); tap('Actualizar lista'); time.sleep(3); tap('Quitar', exact=True); time.sleep(1); shot('99-quitar')
     last('Quitar'); time.sleep(2)
@@ -1450,6 +1450,13 @@ def upcoming(seed):
             if see(t, 1): return True
             sh(f'input swipe 500 {1700 if way > 0 else 900} 500 {900 if way > 0 else 1700} 400'); time.sleep(1)
         return False
+    def chip(name):  # la fila de botones se desliza
+        find('Agenda', -1); y = next((y for t, _, y in screen() if t in ('Agenda', 'Calendario') or 'Mirar los' in t), None)
+        for way in (0, 1, 1, -1, -1):
+            if way and y: sh(f'input swipe {850 if way > 0 else 250} {y} {250 if way > 0 else 850} {y} 300'); time.sleep(1)
+            at = see(name, 1)
+            if at and 0 < at[0] < 1080: sh(f'input tap {at[0]} {at[1]}'); time.sleep(1.2); return
+        raise RuntimeError(f'no está el botón «{name}»: {seen()}')
     tab('Próximos'); ok(see('Sin mirar desde que tocaba', 30) and see('Ritmo atrasado', 3), 'aparta los que tocaban y no se han mirado', seen()); shot('230-agenda')
     ok(find('Ritmo semanal'), 'el semanal tiene su día', seen()); ok(any('probable' in t for t in seen()), 'y dice que es probable', seen()); ok(find('Ritmo anunciado') and any('anunciado' in t for t in seen()), 'el que anuncia la fuente', seen())
     ok(find('Irregulares (1)') and any('suele tardar' in t for t in seen()), 'el irregular no lleva día', seen()); shot('231-irregular'); ok(find('En pausa (1)') and find('Terminados (1)'), 'los parados y los cerrados, plegados', seen()); ok(not see('Ritmo cerrado', 1), 'de fábrica no se despliegan'); tap('Terminados (1)'); ok(find('Ritmo cerrado'), 'y se despliegan', seen()); shot('232-final')
@@ -1460,11 +1467,10 @@ def upcoming(seed):
     at = see(f'{ahead.tm_mday}: ', 5); ok(at, 'el día anunciado está', seen())
     if at: sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); ok(find('Ritmo anunciado'), 'y al tocarlo dice qué sale', seen()); shot('234-dia'); find('Agenda', -1)
     tap('Mes siguiente', exact=True); time.sleep(1); ok(not see('Ritmo irregular', 1), 'lo irregular no entra en el calendario'); shot('235-siguiente'); tap('Hoy', exact=True)
-    tap('Agenda', exact=True); tap('Categorías'); tap('Seinen'); time.sleep(1); ok(find('Ritmo semanal') and not see('Ritmo irregular', 1), 'filtra por categoría', seen()); find('Agenda', -1); at = see('Agenda', 3, True)
-    tap('Seinen'); tap('Todas', exact=True); time.sleep(1)
+    chip('Agenda'); chip('Categorías'); tap('Seinen'); time.sleep(1); ok(find('Ritmo semanal') and not see('Ritmo irregular', 1), 'filtra por categoría', seen()); chip('Seinen'); tap('Todas', exact=True); time.sleep(1)
     find('Irregulares (1)'); tap('Opciones de Ritmo irregular'); tap('Corregir cuándo sale'); time.sleep(1); shot('236-corregir'); tap('Está en pausa'); tap('Guardar', exact=True)
     ok(until(lambda: (rec('mangas', lambda r: r['title'] == 'Ritmo irregular')[0].get('pace') or {}).get('off'), 10), 'guarda lo que dice el usuario'); ok(find('En pausa (2)'), 'y le hace caso', seen())
-    find('Mirar los atrasados', -1); tap('Mirar los atrasados'); ok(until(lambda: not see('Mirar los atrasados', 1) and not see('Sin mirar desde', 1), 60), 'mira los atrasados cuando se pide', seen()); shot('237-mirados')
+    chip('Mirar los atrasados'); ok(until(lambda: not see('Mirar los atrasados', 1) and not see('Sin mirar desde', 1), 60), 'mira los atrasados cuando se pide', seen()); shot('237-mirados')
     sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1'); time.sleep(4); shot('238-tumbado'); sh('settings put system user_rotation 0'); time.sleep(3)
     sh('wm size 1800x2880; wm density 340'); sh('settings put system user_rotation 1'); time.sleep(6); shot('239-tablet'); ok(see('Mes siguiente', 10, True) and see('Son estimaciones', 3), 'en una tablet tumbada, agenda y calendario a la vez', seen())
     sh('wm size reset; wm density reset; settings put system user_rotation 0'); time.sleep(3)

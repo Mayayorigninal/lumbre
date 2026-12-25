@@ -88,7 +88,7 @@ private fun Agenda(s: Estado, list: List<Espera>, modifier: Modifier, bar: (@Com
     } }
 }
 private fun LazyListScope.rows(s: Estado, k: String, l: List<Espera>, now: Long) = items(l, { "$k ${it.m.id}" }) { e -> WaitRow(s, e, line(e, now)) }
-private fun line(e: Espera, now: Long): String { val p = e.p; val d = { t: Long -> dayName(t, now) }
+private fun line(e: Espera, now: Long): String { val p = e.p; val d = { t: Long -> art(dayName(t, now)) }
     return listOfNotNull(e.next?.takeIf { !p.ended }, when {
         p.trust == null -> hint(p).ifEmpty { e.m.str("status") }; e.blind && p.trust != Seguro.LOOSE -> "se esperaba ${d(p.late ?: p.from!!)}"
         p.late != null && p.trust != Seguro.LOOSE -> "se esperaba ${d(p.late!!)}" + (p.day?.let { "; quizá ${d(it)}" } ?: ""); p.day != null -> hint(p)
@@ -120,7 +120,7 @@ private fun Month(s: Estado, list: List<Espera>, modifier: Modifier, bar: (@Comp
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { for (w in 0 until weeks) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) { for (i in 0..6) { val d = first.plusDays(w * 7L + i); if (YearMonth.from(d) != month) Spacer(Modifier.weight(1f)) else Cell(s, d, by[d].orEmpty(), d == today, d == day, art, Modifier.weight(1f)) { pick = d.toString() } } } } }
             Row(Modifier.padding(18.dp, 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { for ((k, n) in listOf(Marca.OUT to "salió", Marca.LIKELY to "probable", Marca.TOLD to "anunciado")) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Dot(k); Small(n) } }
             if (none > 0) Small("${few(none, "manga no tiene", "mangas no tienen")} un día fiable y ${if (none == 1) "sale" else "salen"} solo en la agenda.", Modifier.padding(18.dp, 2.dp)); HorizontalDivider(Modifier.padding(top = 8.dp), color = pal.line)
-            Group(up(dayName(startOf(day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())))); if (by[day].isNullOrEmpty()) Small(if (day > today.plusDays(62)) "Es demasiado pronto para saberlo." else if (day > today) "Nada previsto con seguridad para este día." else "No salió nada.", Modifier.padding(18.dp, 4.dp))
+            Group(up(dayName(startOf(day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())))); if (by[day].isNullOrEmpty()) Small(if (day > today.plusDays(62)) "Es demasiado pronto para saberlo." else if (day > today) "Nada previsto con seguridad para este día." else if (day == today) "Nada por ahora." else "No salió nada.", Modifier.padding(18.dp, 4.dp))
         } }
         if (YearMonth.from(day) == month) items(by[day].orEmpty(), { it.e.m.id }) { x -> WaitRow(s, x.e, when (x.kind) { Marca.OUT -> "salió"; Marca.TOLD -> listOfNotNull(x.e.next, "anunciado").joinToString(" · "); Marca.LIKELY -> hint(x.e.p) + (if (x.e.p.day?.let(::dateOf) == day) x.e.next?.let { " · $it" } ?: "" else "") }) }
     }

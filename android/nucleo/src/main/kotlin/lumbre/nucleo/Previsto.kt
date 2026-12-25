@@ -145,4 +145,4 @@ fun tell(m: Rec, p: Previsto, now: Long = System.currentTimeMillis(), z: ZoneId 
         else -> (if (p.trust == Seguro.LOOSE) "Irregular: suele" else "Suele") + " tardar ${between(p.low, p.high)}" + (was?.let { " · $it" } ?: "")
     }
 }
-private fun art(d: String) = if (d in setOf("hoy", "mañana", "ayer")) d else "el $d"
+fun art(d: String) = if (d in setOf("hoy", "mañana", "ayer")) d else "el $d"
