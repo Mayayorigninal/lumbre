@@ -81,19 +81,30 @@ fun exportState(s: Store): Map<String, List<Rec>> = SYNCED.associateWith { s.all
 
 /** Mezcla un estado ajeno. Devuelve las tablas que cambiaron. */
 fun importState(s: Store, state: JsonObject): Set<String> = s.batch {
-    val changed = LinkedHashSet<String>()
+    val changed = LinkedHashSet<String>(); val late = ArrayList<Pair<Rec, Rec>>()
     for (t in SYNCED) {
         val theirs = state.objs(t).filter { (it["id"] as? JsonPrimitive)?.isString == true }
         if (theirs.isEmpty()) continue
         val mine = s.all(t).associateByTo(HashMap()) { it.id }
         for (r in theirs) {
-            val old = mine[r.id]; val m = merge(t, old, r)
+            val old = mine[r.id]
+            moved(t, old, r)?.let { (was, dead) -> late += was to dead; if (dead !== old) { s.putRaw(t, dead); mine[r.id] = dead; changed += t } }
+            if (late.lastOrNull()?.second?.id == r.id) continue
+            val m = merge(t, old, r)
             if (m === old) continue
             s.putRaw(t, m); mine[r.id] = m; changed += t
             if (t == "books" && m.deleted) { s.dropFile(r.id); s.dropCover(r.id) }
         }
     }
+    if (late.isNotEmpty()) { val l = Lista(s, NONE); for ((was, dead) in late) if (l.follow(was, dead)) changed += listOf("mangas", "books") }
     changed
+}
+private val NONE = object : Fuentes { override fun call(method: String, args: JsonObject) = JsonNull; override fun file(method: String, args: JsonObject) = error("") }
+/** Un manga que en un dispositivo pasó a otra fuente y en el otro se siguió leyendo: el que lo dejó atrás y su marca. Null si no es el caso o si después se volvió a añadir. */
+private fun moved(table: String, mine: Rec?, theirs: Rec): Pair<Rec, Rec>? {
+    if (table != "mangas" || mine == null || mine.deleted == theirs.deleted) return null
+    val (was, dead) = if (mine.deleted) theirs to mine else mine to theirs
+    return if (dead.str("to") == null || maxOf(was.long("added"), was.long("back")) > dead.long("u")) null else was to dead
 }
 
 class SyncResult(val changed: Set<String>, val errors: List<String>)

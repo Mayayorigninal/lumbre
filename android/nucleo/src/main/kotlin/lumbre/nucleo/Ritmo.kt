@@ -7,7 +7,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.floor
 
 // Cada cuánto sale un manga y cuándo conviene volver a mirar. Igual que app/js/manga/schedule.js; idea de ReleaseSchedule de Mihon (Apache-2.0).
@@ -52,36 +51,8 @@ fun dayName(d: Long, now: Long = System.currentTimeMillis(), z: ZoneId = ZoneId.
     0 -> "hoy"; 1 -> "mañana"; -1 -> "ayer"
     else -> DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ES).format(dayOf(d, z))
 }
-fun describe(f: Forecast, now: Long = System.currentTimeMillis(), z: ZoneId = ZoneId.systemDefault()): String {
-    if (f.ended) return "Publicación cerrada: no se esperan más capítulos"
-    if (f.every == 0) return "Aún no hay fechas suficientes para prever el próximo capítulo"
-    val short = { t: Long -> DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ES).format(dayOf(t, z)) }
-    if (f.paused) return "Antes salía cada ${f.every} días; en pausa desde el ${short(f.last!!)}"
-    val rate = if (f.every == 1) "Sale un capítulo casi a diario" else "Sale un capítulo cada ${f.every} días"
-    val avg = if (abs(f.average - f.every) >= 0.5) " (media: ${"%.1f".format(ES, f.average).removeSuffix(",0")})" else ""
-    return "$rate$avg · ${if (f.next!! < startOf(now, z)) "se esperaba" else "próximo:"} ${dayName(f.next, now, z)}"
-}
-
-// ---- Emparejar capítulos (app/js/manga/migrate.js) ----
+// ---- Números y nombres de capítulo ----
 
 /** Las fuentes dan el número con precisión simple: 10.1 puede llegar como 10.100000381. Null si la fuente no lo sabe. */
 fun numberOf(c: Rec): Double? = c.num("number")?.takeIf { it >= 0 && it.isFinite() }?.let { floor(it * 1000 + 0.5) / 1000 }
 internal fun plain(s: String?) = Normalizer.normalize(s ?: "", Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
-
-class Match(val read: List<String>, val kept: Int, val total: Int, val urlOf: (String) -> String?)
-/** Qué se conserva al pasar de unos capítulos a otros: por número y, si no hay, por nombre. */
-fun match(old: Rec, chapters: List<Rec>, books: List<Rec> = emptyList()): Match {
-    val done = LinkedHashSet(old.strs("read"))
-    for (b in books) if (b.str("manga") == old.id && (b.yes("done") || (b.num("progress") ?: 0.0) > 0.98)) b.str("chapter")?.let(done::add)
-    val byNumber = HashMap<Double, String>(); val byName = HashMap<String, String>()
-    for (c in chapters) { val u = c.str("url") ?: continue; numberOf(c)?.let { byNumber.putIfAbsent(it, u) }; byName.putIfAbsent(plain(c.str("name")), u) }
-    val was = old.objs("chapters").associateBy { it.str("url") }
-    val urlOf = { url: String -> was[url]?.let { c -> val n = numberOf(c); if (n != null) byNumber[n] else byName[plain(c.str("name"))] } }
-    val mine = done.filter { it in was }; val numbers = mine.mapNotNullTo(HashSet()) { numberOf(was.getValue(it)) }
-    // hasta donde se leyó sin saltos: cubre capítulos que la fuente nueva parte de otra manera (10.1, 10.2…)
-    var top = -1.0
-    for (n in was.values.mapNotNull(::numberOf).sorted()) { if (n !in numbers) break; top = n }
-    val read = mine.mapNotNullTo(LinkedHashSet(), urlOf)
-    for (c in chapters) numberOf(c)?.let { if (it in numbers || it <= top) c.str("url")?.let(read::add) }
-    return Match(read.toList(), mine.count { urlOf(it) != null }, mine.size, urlOf)
-}

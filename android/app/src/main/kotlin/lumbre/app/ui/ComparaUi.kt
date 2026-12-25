@@ -24,8 +24,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import lumbre.app.datos.BY_NAME
 import lumbre.app.datos.fold
-import lumbre.app.manga.Vez
-import lumbre.app.manga.findAll
+import lumbre.app.manga.*
 import lumbre.nucleo.*
 
 // Cambiar de fuente: ver cómo lleva un manga cada una, comparar una página y pasar varios de golpe. La idea es la de la migración de Mihon.
@@ -45,9 +44,10 @@ class EnVarios : Pantalla("Cambiar varios de fuente") {
 class Intento(val m: Rec) { val s = spread(m.objs("chapters")); var found by mutableStateOf<Vez?>(null); var state by mutableStateOf("wait"); var on by mutableStateOf(false) }
 
 private fun top(s: Spread) = s.top?.let { "hasta el ${plainNumber(it)}" }
-private fun line(s: Spread) = listOfNotNull(if (s.count == 1) "1 capítulo" else "${s.count} capítulos", top(s), if (s.gaps == 1) "falta 1" else if (s.gaps > 0) "faltan ${s.gaps}" else null, s.last.takeIf { it > 0 }?.let { "último: ${date(it)}" }).joinToString(" · ")
+private fun line(s: Spread) = listOfNotNull(if (s.count == 1) "1 capítulo" else "${s.count} capítulos", if (s.parts > 1) "en ${s.parts} temporadas" else top(s), if (s.gaps == 1) "falta 1" else if (s.gaps > 0) "faltan ${s.gaps}" else null, s.last.takeIf { it > 0 }?.let { "último: ${date(it)}" }).joinToString(" · ")
 /** Qué se gana o se pierde al cambiar. */
 private fun gain(was: Spread, now: Spread): Pair<String, Boolean>? {
+    if (was.odd || now.odd) return if (was.count == now.count) null else "numera los capítulos de otra forma: compara antes" to false
     val d = (now.top ?: return null) - (was.top ?: return null)
     return if (d > 0) "va ${plainNumber(d)} por delante" to true else if (d < 0) "va ${plainNumber(-d)} por detrás" to false else if (now.gaps < was.gaps) "va igual y le faltan menos" to true else if (now.gaps > was.gaps) "va igual y le faltan más" to false else null
 }
@@ -68,9 +68,13 @@ private fun Estado.pickSources(then: () -> Unit) = task {
 
 // ---- Un manga en todas ----
 
+private suspend fun Estado.seek(m: Rec) = Busca(manga, m, (motores.sources.value ?: source("sources").jsonArray.map { it.jsonObject }).firstOrNull { it.str("id") == m.str("source") }?.str("lang"))
+/** «Sí es» o «No es el mismo»: se recuerda, también en los otros dispositivos. */
+private fun Estado.settle(m: Rec, v: Vez, /** null: ni una cosa ni la otra, como estaba */ same: Boolean?) = db.batch { manga.lista.live(m.id)?.let { x -> val id = v.m.id; val put = { k: String, on: Boolean -> k to j((x.strs(k) - id + if (on) listOf(id) else emptyList()).distinct()) }; db.put("mangas", x.with(put("same", same == true), put("nosame", same == false))) } }
+
 private fun Estado.compare(p: EnComparar) { p.job?.cancel(); p.rows.clear(); p.bad.clear(); p.done = 0; p.total = -1; p.error = null; p.job = scope.launch { try {
     p.mine = io { manga.lista.live(p.from.id) } ?: p.from; val m = p.mine!!; val l = moveSources().filter { it.id != m.str("source") }; p.total = l.size
-    manga.findAll(m, l) { x, r -> p.done++; r.onSuccess { if (it != null) { p.rows += it; p.rows.sortWith(compareByDescending<Vez> { v -> v.sure }.thenBy(BEST) { v -> v.s }.thenBy { v -> l.indexOf(v.source) }) } }.onFailure { p.bad += x.str("name") ?: "" } }
+    manga.wakeUp(); manga.findAll(seek(m), l) { x, r -> p.done++; r.onSuccess { if (it != null) { p.rows += it; p.rows.sortWith(BETTER.thenBy { v -> l.indexOf(v.source) }) } }.onFailure { p.bad += (x.str("name") ?: "") + if (it is Descansa) " (pide esperar)" else "" } }
 } catch (e: CancellationException) { throw e } catch (e: Exception) { p.error = manga.why(e) } } }
 @Composable
 fun CompareScreen(s: Estado, p: EnComparar) {
@@ -79,17 +83,19 @@ fun CompareScreen(s: Estado, p: EnComparar) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = bottom()) {
         item { Column {
             Text(m.str("title") ?: "", Modifier.padding(18.dp, 14.dp, 18.dp, 0.dp), fontWeight = FontWeight.SemiBold)
-            Chips { if (p.job?.isActive == true && p.done < p.total) Chip("Parar") { p.job?.cancel(); p.total = p.done } else Chip("Buscar otra vez", icon = "sync") { s.compare(p) }; Chip("Elegir fuentes") { s.pickSources { s.compare(p) } }; Chip("Buscar a mano", icon = "search") { s.trail += EnTodas(m.str("title") ?: "", m) } }
+            Chips { if (p.job?.isActive == true && p.done < p.total) Chip("Parar") { p.job?.cancel(); p.total = p.done } else Chip("Buscar otra vez", icon = "sync") { s.compare(p) }; Chip("Elegir fuentes") { s.pickSources { s.compare(p) } }; Chip("Buscar a mano", icon = "search") { s.trail += EnTodas(m.str("title") ?: "", m) }; (m["prev"] as? JsonObject)?.let { v -> Chip("Volver a ${v.str("sourceName")}") { s.moveTo(m, v.with("id" to j(mangaId(v.str("source") ?: "", v.str("url") ?: "")))) } } }
             Small(p.error ?: when { p.total < 0 -> "Buscando…"; p.total == 0 && p.rows.isEmpty() -> "No hay otra fuente. Instala otra extensión y revisa los idiomas en Extensiones."; p.done < p.total -> "Buscando: ${p.done} de ${p.total} fuentes"; else -> (if (p.rows.isEmpty()) "Ninguna otra lo tiene" else "Lo tienen ${p.rows.size} de ${p.total}") + if (p.bad.isNotEmpty()) " · sin respuesta: ${p.bad.joinToString(", ")}" else "" }, Modifier.padding(18.dp, 4.dp))
             Column(Modifier.fillMaxWidth().padding(18.dp, 10.dp)) { Text("${m.str("sourceName")} (la de ahora)", color = pal.acc, fontWeight = FontWeight.SemiBold); Small(line(was)) }; HorizontalDivider(color = pal.line)
         } }
         items(p.rows, { it.m.id }) { v -> val g = gain(was, v.s)
             val menu: () -> Unit = { s.menu("${v.source.str("name")}", listOf(Option("sync", "Pasar a esta fuente") { s.moveTo(m, v.m, v.d) },
-                if (common(m.objs("chapters"), v.chapters).isNotEmpty()) Option("pages", "Ver la misma página en las dos") { s.trail += EnParejas(m, v.m, common(m.objs("chapters"), v.chapters)) } else null, Option("book", "Ver su ficha") { s.openManga(v.m) })) }
+                if (common(m.objs("chapters"), v.chapters).isNotEmpty()) Option("pages", "Ver la misma página en las dos") { s.trail += EnParejas(m, v.m, common(m.objs("chapters"), v.chapters)) } else null, Option("book", "Ver su ficha") { s.openManga(v.m) },
+                if (v.sure) null else Option("check", "Sí es el mismo") { s.task { s.io { s.settle(m, v, true) }; val i = p.rows.indexOf(v); if (i >= 0) p.rows[i] = Vez(v.source, v.m, v.d, Juicio(true, 0, "Lo confirmaste tú", true), v.lang) } },
+                Option("close", "No es el mismo") { s.task { s.io { s.settle(m, v, false) }; p.rows -= v; s.undo("No se volverá a proponer") { s.settle(m, v, if (v.m.id in m.strs("same")) true else null); s.scope.launch { p.rows += v; p.rows.sortWith(BETTER) } } } })) }
             Row(Modifier.fillMaxWidth().clickable(onClick = menu).padding(18.dp, 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                 Pic(s, v.m.str("cover"), null, "", Modifier.size(44.dp, 64.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("${v.source.str("name")} · ${langName(v.source.str("lang"))}", fontWeight = FontWeight.SemiBold); if (!v.sure) Small("«${v.m.str("title")}»: el título no es el mismo, compruébalo", color = pal.amber) else if (v.m.str("title") != m.str("title")) Small(v.m.str("title") ?: "", lines = 1)
+                    Text("${v.source.str("name")} · ${langName(v.source.str("lang"))}", fontWeight = FontWeight.SemiBold); if (v.m.str("title") != m.str("title")) Small("«${v.m.str("title")}»", lines = 2, color = pal.fg); Small(v.j.why, color = if (v.sure) pal.mut else pal.amber); if (v.lang == false) Small("Está en otro idioma", color = pal.amber)
                     Small(line(v.s)); g?.let { (t, good) -> Small(t.replaceFirstChar { it.uppercase() }, color = if (good) pal.amber else pal.mut) }
                 }
                 IconBtn("more", "Opciones de ${v.source.str("name")}", tint = pal.mut) { menu() }
@@ -133,18 +139,18 @@ fun Estado.many(): EnVarios = unfinished?.takeIf { it.tries.isNotEmpty() || it.j
 private fun Estado.searchMany(p: EnVarios, list: List<String>) { unfinished = p; p.tries.clear(); p.job = Job(); task { askTasks() }; app.tareas.run("fuentes", "Buscando en otras fuentes") { try { withContext(Dispatchers.Main) {
     val l = moveSources(); p.tries += io { list.mapNotNull { manga.lista.live(it) } }.map(::Intento)
     val mine = p.tries.toList(); for ((i, t) in mine.withIndex()) { at(i + 1, mine.size); t.state = "busy"; val all = ArrayList<Vez>(); var bad = 0
-        manga.findAll(t.m, l.filter { it.id != t.m.str("source") }) { _, r -> r.onSuccess { if (it != null) all += it }.onFailure { bad++ } }
-        t.found = all.sortedWith(compareByDescending<Vez> { it.sure }.thenBy(BEST) { it.s }.thenBy { v -> l.indexOf(v.source) }).firstOrNull(); t.state = if (t.found == null) (if (bad > 0) "bad" else "none") else "done"
-        // marcado solo lo que no tiene duda: mismo título y no se pierde nada
-        t.on = t.found?.let { it.sure && (it.s.top ?: 0.0) >= (t.s.top ?: 0.0) && it.s.gaps <= t.s.gaps } == true }
+        manga.findAll(seek(t.m), l.filter { it.id != t.m.str("source") }, few = true) { _, r -> r.onSuccess { if (it != null && it.j.rank < 4) all += it }.onFailure { bad++ } }
+        t.found = all.sortedWith(BETTER.thenBy { v -> l.indexOf(v.source) }).firstOrNull(); t.state = if (t.found == null) (if (bad > 0) "bad" else "none") else "done"
+        t.on = t.found?.safe(t.s) == true }
     }; "Aparecen en otra fuente ${p.tries.count { it.found != null }} de ${p.tries.size}. Elige cuáles pasar." } finally { p.job = null; for (x in p.tries.toList()) if (x.state in setOf("wait", "busy")) p.tries -= x } } }
 /** Desde «Mi lista»: los ya marcados. */
 fun Estado.searchOthers(ids: List<String>) { if (app.tareas.of("fuentes") != null) { toast("Ya hay una búsqueda en marcha: espera a que acabe o párala", true); return }; val p = EnVarios(); trail += p; searchMany(p, ids) }
 private fun Estado.moveMany(p: EnVarios, l: List<Intento>) = task {
     if (confirm("Pasar ${l.size} de fuente", "Se conservan lo leído, las categorías, AniList y lo descargado. Los de la fuente de ahora saldrán de tu lista.", "Pasar")) app.tareas.run("fuentes", "Pasando de fuente") {
-    var n = 0; val bad = ArrayList<String>()
+    var n = 0; val bad = ArrayList<String>(); val done = ArrayList<Pase>()
     try { for ((i, t) in l.withIndex()) { currentCoroutineContext().ensureActive(); at(i + 1, l.size); p.moving = "Pasando ${i + 1} de ${l.size}"; val v = t.found ?: continue
-        try { withContext(NonCancellable) { io { manga.here.pin(t.m.id); manga.lista.migrate(manga.lista.live(t.m.id) ?: error("ya no está en tu lista"), v.m, v.d) } }; p.tries -= t; n++ } catch (e: CancellationException) { throw e } catch (e: Exception) { bad += if (manga.isHidden(t.m)) "uno oculto" else t.m.str("title") ?: "" } } } finally { p.moving = null }
+        try { withContext(NonCancellable) { done += io { manga.here.pin(t.m.id); manga.lista.move(manga.lista.live(t.m.id) ?: error("ya no está en tu lista"), v.m, v.d) } }; p.tries -= t; n++ } catch (e: CancellationException) { throw e } catch (e: Exception) { bad += if (manga.isHidden(t.m)) "uno oculto" else t.m.str("title") ?: "" } } } finally { p.moving = null }
+    if (done.isNotEmpty()) withContext(Dispatchers.Main) { undo("Pasados: $n") { done.asReversed().forEach { it.undo() } } }
     if (bad.isEmpty()) "Pasados: $n" else "Pasados: $n · no se pudo con ${bad.joinToString(", ")}"
 } }
 @Composable
@@ -166,13 +172,13 @@ fun ManyScreen(s: Estado, p: EnVarios) {
     val busy = p.job != null; val ready = p.tries.count { it.state !in setOf("wait", "busy") }
     val see = p.tries.filter { t -> q in fold(t.m.str("title") ?: "") && !(p.hideNone && t.state in setOf("none", "bad")) && !(p.onlyMore && t.found != null && (t.found!!.s.top ?: 0.0) <= (t.s.top ?: 0.0)) }; val go = see.filter { it.on && it.found != null }
     Column(Modifier.fillMaxSize()) {
-        Small(p.moving ?: if (busy) "Buscando: $ready de ${p.tries.size}. Puedes salir de aquí: seguirá en segundo plano." else "Marca los que quieras pasar. Vienen marcados los que tienen el mismo título y no pierden capítulos.", Modifier.padding(18.dp, 10.dp))
+        Small(p.moving ?: if (busy) "Buscando: $ready de ${p.tries.size}. Puedes salir de aquí: seguirá en segundo plano." else "Marca los que quieras pasar. Vienen marcados los que son el mismo sin duda, en tu idioma y sin perder capítulos.", Modifier.padding(18.dp, 10.dp))
         Chips { Chip("Esconder los que no aparecen", p.hideNone) { p.hideNone = !p.hideNone }; Chip("Solo los que ganan capítulos", p.onlyMore) { p.onlyMore = !p.onlyMore }; if (busy) Chip("Parar") { s.app.tareas.of("fuentes")?.let(s.app.tareas::stop) } else Chip("Elegir otros") { p.tries.clear() } }
         LazyColumn(Modifier.weight(1f)) { items(see, { it.m.id }) { t -> val v = t.found
             Row(Modifier.fillMaxWidth().clickable(v != null) { t.on = !t.on }.padding(18.dp, 8.dp, 4.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(t.m.str("title") ?: "", fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis); Small("${t.m.str("sourceName")} · ${line(t.s)}")
-                    if (v == null) Small(when (t.state) { "wait" -> "En espera"; "busy" -> "Buscando…"; "bad" -> "No aparece, y alguna fuente no ha respondido"; else -> "No aparece en las otras fuentes" }) else { Small("→ ${v.source.str("name")} · ${line(v.s)}", color = pal.fg); if (!v.sure) Small("«${v.m.str("title")}»: el título no es el mismo", color = pal.amber); gain(t.s, v.s)?.let { (x, good) -> Small(x.replaceFirstChar { it.uppercase() }, color = if (good) pal.amber else pal.mut) } }
+                    if (v == null) Small(when (t.state) { "wait" -> "En espera"; "busy" -> "Buscando…"; "bad" -> "No aparece, y alguna fuente no ha respondido"; else -> "No aparece en las otras fuentes" }) else { Small("→ ${v.source.str("name")} · ${line(v.s)}", color = pal.fg); if (!v.sure) Small("«${v.m.str("title")}». ${v.j.why}", color = pal.amber); if (v.lang == false) Small("Está en otro idioma", color = pal.amber); gain(t.s, v.s)?.let { (x, good) -> Small(x.replaceFirstChar { it.uppercase() }, color = if (good) pal.amber else pal.mut) } }
                 }
                 if (v != null) Checkbox(t.on, null); IconBtn("more", "Opciones de ${t.m.str("title")}", tint = pal.mut) { s.menu(t.m.str("title") ?: "", listOf(Option("search", "Ver todas las fuentes") { s.trail += EnComparar(t.m) }, if (v != null) Option("book", "Ver la ficha encontrada") { s.openManga(v.m) } else null, Option("close", "Saltar") { p.tries -= t })) }
             }

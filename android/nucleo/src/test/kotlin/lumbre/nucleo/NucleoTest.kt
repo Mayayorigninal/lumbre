@@ -68,15 +68,6 @@ class NucleoTest {
             val f = forecast(c["m"]!!.jsonObject, now, zone); val e = c["f"]!!.jsonObject
             assertEquals(listOf(e.num("last")?.toLong(), e.yes("ended"), e.long("every").toInt(), e.num("average"), e.long("late").toInt(), e.yes("paused"), e.num("next")?.toLong()), listOf(f.last, f.ended, f.every, f.average, f.late, f.paused, f.next), "caso $i: ${c["m"]}")
             assertEquals(c.yes("due") to c.yes("daily"), due(f, c.long("checked"), now, false, zone) to due(f, c.long("checked"), now, true, zone), "caso $i")
-            assertEquals(c.str("text"), describe(f, now, zone), "caso $i")
-        }
-    }
-    @Test fun `empareja capitulos igual que el PC`() {
-        for ((i, c) in cases.objs("match").withIndex()) {
-            val old = c["old"]!!.jsonObject; val m = match(old, c.objs("to"), c.objs("books"))
-            assertEquals(c.strs("read").toSet(), m.read.toSet(), "caso $i: $c")
-            assertEquals(listOf(c.long("kept").toInt(), c.long("total").toInt()), listOf(m.kept, m.total), "caso $i")
-            assertEquals(c["urls"]!!.jsonArray.map { it.jsonPrimitive.contentOrNull }, old.objs("chapters").map { m.urlOf(it.str("url")!!) }, "caso $i")
         }
     }
 

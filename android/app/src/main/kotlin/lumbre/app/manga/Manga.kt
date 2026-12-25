@@ -49,7 +49,25 @@ class Manga(private val app: Lumbre) {
     fun shown(m: Rec) = app.hiddenOpen || !isHidden(m)
     fun duties(now: Long = System.currentTimeMillis()): List<String> {
         if (mode == "off") return emptyList(); val checks = lista.checks()
-        return db.summaries().filter { m -> asks(m) && (mode != "picked" || m.yes("auto")) && !lista.resting(m.id, now) && due(forecast(m, now), checks[m.id] ?: 0, now, mode == "daily") }.map { it.id }
+        return db.summaries().filter { m -> asks(m) && (mode != "picked" || m.yes("auto")) && !lista.resting(m.id, now) && due(plan(m, now), checks[m.id] ?: 0, now, mode == "daily") }.map { it.id }
+    }
+    private val plans = ConcurrentHashMap<String, Pair<Int, Previsto>>()
+    /** Cuándo se espera su próximo capítulo. Se recuerda: calcularlo para cientos de mangas se nota. */
+    fun plan(m: Rec, now: Long = System.currentTimeMillis()): Previsto { val k = listOf(m["chapters"], m["news"], m["pace"], m["status"], startOf(now)).hashCode(); return plans[m.id]?.takeIf { it.first == k }?.second ?: foresee(m, now).also { plans[m.id] = k to it } }
+
+    // ---- Webs que piden esperar y otros nombres (Comparar.kt) ----
+
+    private val tired = ConcurrentHashMap<String, Pair<Long, Boolean>>()
+    fun resting(source: String?) = source != null && (tired[source]?.first ?: 0) > System.currentTimeMillis()
+    /** Tras un «espera» o un «¿eres un robot?» no se le vuelve a preguntar en un rato. */
+    fun rest(source: String?, e: Throwable) { val c = httpCode(e); val robot = c == 403 || generateSequence(e) { it.cause }.take(6).any { it.message?.contains("cloudflare", true) == true }; if (source != null && (robot || c == 429 || c == 503)) tired[source] = System.currentTimeMillis() + 15 * 60_000 to robot }
+    /** El usuario lo pide otra vez: quizá ya ha pasado la comprobación de la web. */
+    fun wakeUp() { tired.entries.removeAll { it.value.second } }
+    /** Los nombres de un manga en AniList. Nunca se le pregunta por uno oculto. */
+    suspend fun otherNames(m: Rec, names: List<String>): List<String> {
+        if (!local("mangaNames") || isHidden(m) || names.first().isEmpty()) return emptyList(); val key = "names:${coverKey(m.id).take(24)}"
+        (db.local(key) as? JsonObject)?.takeIf { it.long("t") > System.currentTimeMillis() - 90 * DAY }?.let { return it.strs("l") }
+        return try { runInterruptible(Dispatchers.IO) { ani.namesOf(names, (m["track"] as? JsonObject)?.long("id") ?: 0) }.also { db.setLocal(key, JsonObject(mapOf("t" to j(System.currentTimeMillis()), "l" to j(it)))) } } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("Lumbre", "Otros nombres", e); emptyList() }
     }
     /** ¿Tiene una web donde preguntar? Lo que solo está en un dispositivo y lo que viene de Kotatsu sin enlazar, no. */
     fun asks(m: Rec) = m.str("source").let { it != HERE && it?.startsWith(KOTATSU) != true }
@@ -188,7 +206,8 @@ class Manga(private val app: Lumbre) {
         val n = next(m, url) ?: return@launch; if (ready(m, n) != null || !online() || local("mangaWifi") && metered()) return@launch
         val h = sheets(m, n); for (i in 0 until minOf(3, h.count())) h.load(i)
     } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("Lumbre", "Siguiente capítulo", e) } } }
-    fun next(m: Rec, url: String?): Rec? { val l = inOrder(m); return l.getOrNull(l.indexOfFirst { it.str("url") == url } + 1) }
+    fun next(m: Rec, url: String?): Rec? { val l = inOrder(m); val i = l.indexOfFirst { it.str("url") == url }; if (i >= 0) return l.getOrNull(i + 1)
+        val n = m.objs("rest").firstOrNull { it.str("url") == url }?.let(::numberOf) ?: return null; return l.firstOrNull { (numberOf(it) ?: -1.0) > n } } // uno que se quedó de la fuente anterior
     /** Los `n` siguientes sin leer de cada manga. */
     fun downloadNext(ids: List<String>, n: Int) { app.scope.launch {
         var got = 0
@@ -289,5 +308,5 @@ class Manga(private val app: Lumbre) {
     fun direct(b: Rec, d: String) = db.batch {
         val m = b.str("manga"); if (m == null) app.lib.update(b.id, "dir" to j(d)) else { put(m, "dir" to j(d)); for (x in db.booksOf(m)) app.lib.update(x.id, "dir" to j(d)) }
     }
-    private companion object { val ON = setOf("mangaNotify", "mangaCloud", "mangaAhead") }
+    private companion object { val ON = setOf("mangaNotify", "mangaCloud", "mangaAhead", "mangaNames") }
 }

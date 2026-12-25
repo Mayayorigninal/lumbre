@@ -21,14 +21,14 @@ fun inOrder(m: Rec): List<Rec> = m.objs("chapters").asReversed()
 private fun newsKey(id: String, url: String?) = "$id#$url"
 
 /** Cambia al cambiar lo que lleva `summary`: los resúmenes guardados se rehacen (Base.renew). */
-const val SUMMARY = 2
+const val SUMMARY = 3
 /** Lo que enseñan las listas de un manga: `count` capítulos, `left` sin leer, sus novedades y las fechas que necesita `forecast`. Cientos de estos ocupan lo que un manga entero. */
 fun summary(m: Rec): Rec {
     val chapters = m.objs("chapters"); val by = chapters.associateBy { it.str("url") }; val read = m.strs("read").toHashSet()
     val far = System.currentTimeMillis() + 60 * DAY
-    val dates = chapters.asSequence().map { it.long("date") }.filter { it in 1..far }.distinctBy { startOf(it) }.sortedDescending().take(40).map { JsonObject(mapOf("date" to j(it))) }.toList()
-    val keep = listOf("id", "source", "url", "title", "author", "sourceName", "cover", "cats", "fresh", "auto", "status", "track", "added", "disp", "nodisp", "cov", "lock")
-    return JsonObject(m.filterKeys { it in keep } + mapOf("count" to j(chapters.size), "left" to j(chapters.count { it.str("url") !in read }), "chapters" to JsonArray(dates),
+    val dates = releases(chapters.filter { it.long("date") in 1..far }).take(40).map { JsonObject(mapOf("date" to j(it))) }
+    val keep = listOf("id", "source", "url", "title", "author", "sourceName", "cover", "cats", "fresh", "auto", "status", "track", "added", "disp", "nodisp", "cov", "lock", "pace")
+    return JsonObject(m.filterKeys { it in keep } + mapOf("count" to j(chapters.size), "top" to j(spread(chapters).let { if (it.odd) null else it.top }?.let(::plainNumber)), "left" to j(chapters.count { it.str("url") !in read }), "chapters" to JsonArray(dates),
         "news" to JsonArray(m.objs("news").mapNotNull { n -> by[n.str("url")]?.let { c -> JsonObject(mapOf("url" to j(c.str("url")), "t" to j(n.long("t")), "name" to j(c.str("name")), "read" to j(c.str("url") in read))) } })))
 }
 
@@ -52,6 +52,8 @@ fun refreshed(m: Rec, cur: Rec?, d: Rec, now: Long = System.currentTimeMillis())
     return Refreshed(JsonObject(next), fresh, again.isNotEmpty())
 }
 
+/** El código con que respondió una web, si el fallo fue ese. */
+fun httpCode(e: Throwable): Int? = generateSequence(e) { it.cause }.take(6).firstNotNullOfOrNull { x -> Regex("HTTP(?: error)? (\\d{3})").find(x.message ?: "")?.groupValues?.get(1)?.toInt() }
 class News(val manga: Rec, val fresh: List<Rec>, val untold: List<Rec> = fresh) { val id get() = manga.id }
 class Ran(val found: List<News>, val bad: Int) { val n get() = found.sumOf { it.fresh.size } }
 private const val SECRET = "Un manga de tu lista"
@@ -63,7 +65,7 @@ fun newsLine(title: String, names: List<String>, hidden: Boolean) = if (hidden) 
 class Lista(val s: Store, private val f: Fuentes) {
     fun details(m: Rec): Rec = f.call("details", JsonObject(listOf("source", "url", "title", "memo").associateWith { m[it] ?: JsonNull }.filterValues { it !is JsonNull })).jsonObject.let { d ->
         // hay webs que repiten un capítulo, y dos iguales en una lista cierran la pantalla
-        val l = d.objs("chapters"); val one = l.distinctBy { it.str("url") }; if (one.size == l.size) d else d.with("chapters" to JsonArray(one)) }
+        d.with("chapters" to JsonArray(numbered(d.objs("chapters").distinctBy { it.str("url") }, d.str("title")?.ifEmpty { null } ?: m.str("title") ?: ""))) }
     /** Guarda lo que trae la fuente con su propia marca, sin competir con lo leído en otro dispositivo (ver Sincronizar.kt). */
     fun saveSource(m: Rec, now: Long = System.currentTimeMillis()) = m.with("cu" to j(now)).also { s.putRaw("mangas", it) }
     fun live(id: String) = s.get("mangas", id)?.takeIf { !it.deleted }
@@ -84,15 +86,15 @@ class Lista(val s: Store, private val f: Fuentes) {
         }
     }
     fun run(list: List<String>, stop: () -> Boolean = { false }, onStep: (Int) -> Unit = {}): Ran {
-        val found = ArrayList<News>(); var bad = 0
+        val found = ArrayList<News>(); var bad = 0; val tired = HashSet<String?>() // webs que han pedido esperar: no se insiste
         for ((i, id) in list.withIndex()) {
             if (stop()) break
-            onStep(i); val m = live(id) ?: continue
+            onStep(i); val m = live(id) ?: continue; if (m.str("source") in tired) { bad++; continue }
             try {
                 val r = refresh(m); if (r.fresh.isEmpty()) continue
                 s.batch { live(id)?.let { saveSource(it.with("fresh" to j(it.long("fresh") + r.fresh.size))) } }
                 found += News(r.manga, r.fresh, r.untold)
-            } catch (e: Exception) { bad++; failed(m, e); retry[id] = System.currentTimeMillis() }
+            } catch (e: Exception) { bad++; failed(m, e); retry[id] = System.currentTimeMillis(); if (httpCode(e) == 429) tired += m.str("source") }
         }
         return Ran(found, bad)
     }
@@ -140,19 +142,49 @@ class Lista(val s: Store, private val f: Fuentes) {
     fun follow(m: Rec) = s.put("mangas", m.without("busy", "error").with("added" to j(System.currentTimeMillis()), "read" to j(m.strs("read"))))
 
     /** Pasa un manga a otra fuente. `to`: source, url, title, sourceName; `d`: su ficha. Devuelve el manga nuevo. */
-    fun migrate(old: Rec, to: Rec, d: Rec): Rec = s.batch {
+    fun migrate(old: Rec, to: Rec, d: Rec): Rec = move(old, to, d).manga
+    /** Lo mismo, y se puede deshacer. No se pierde nada: lo descargado que no esté en la fuente nueva queda en `rest`. */
+    fun move(old: Rec, to: Rec, d: Rec, now: Long = System.currentTimeMillis()): Pase = s.batch {
         val id = mangaId(to.str("source")!!, to.str("url")!!); check(id != old.id) { "Es el mismo manga" }
-        val books = s.booksOf(old.id); val m = match(old, d.objs("chapters"), books); val had = live(id) ?: JsonObject(emptyMap())
+        val before = s.get("mangas", id); val had = live(id) ?: JsonObject(emptyMap()); val books = s.booksOf(old.id); val m = match(old, d.objs("chapters"), books); val mine = old.str("source") != HERE
+        val covers = listOf(holdCover(s, coverKey(old.id)), holdCover(s, coverKey(id)))
+        val photo = if ((old.long("cov") != 0L || old.yes("lock")) && had.long("cov") == 0L) s.cover(coverKey(old.id))?.readBytes() else null
+        val keep = { k: String -> (had[k] ?: old[k])?.let { k to it } }; val both = { k: String -> k to j((had.strs(k) + old.strs(k)).distinct()) }
         s.put("mangas", JsonObject(had + d + mapOf("id" to j(id), "source" to to["source"]!!, "url" to to["url"]!!, "sourceName" to (to["sourceName"] ?: j("")), "title" to j(d.str("title")?.ifEmpty { null } ?: to.str("title")),
-            "added" to (had["added"] ?: old["added"] ?: j(System.currentTimeMillis())), "cats" to j((had.strs("cats") + old.strs("cats")).distinct()), "read" to j((had.strs("read") + m.read).distinct())) +
-            mapOf("disp" to j((had.strs("disp") + old.strs("disp")).distinct())) + listOf("dir", "auto").mapNotNull { k -> (had[k] ?: old[k])?.let { k to it } } + listOfNotNull((if ((had["track"] as? JsonObject)?.yes("id") == true) had["track"] else old["track"])?.let { "track" to it })))
-        // lo descargado pasa a ser de la fuente nueva si aún no lo tenía
-        val taken = s.booksOf(id).mapTo(HashSet()) { it.str("chapter") }
-        for (b in books) { val url = m.urlOf(b.str("chapter") ?: "") ?: continue; if (taken.add(url)) s.put("books", b.with("manga" to j(id), "chapter" to j(url))) }
-        keepHidden(old); s.tombstone("mangas", old.id); s.dropCover(coverKey(old.id))
-        live(id)!!
+            "added" to (had["added"] ?: old["added"] ?: j(now)), "back" to j(now), "read" to j((had.strs("read") + m.read).distinct())) + listOf(both("cats"), both("disp"), both("nodisp"), both("nosame")) + listOfNotNull(keep("dir"), keep("auto"), keep("pace"), keep("lock")) +
+            (if (mine) mapOf("same" to j((had.strs("same") + old.strs("same") + old.id - id).distinct()), "prev" to JsonObject(listOf("source", "url", "sourceName", "title").mapNotNull { k -> old[k]?.let { k to it } }.toMap())) else emptyMap()) +
+            listOfNotNull((if ((had["track"] as? JsonObject)?.yes("id") == true) had["track"] else old["track"])?.let { "track" to it })), now)
+        val rest = adopt(old, id, books, m.urlOf, mine, now)
+        if (photo != null) setOwnCover(s, "mangas", id, photo, now)
+        keepHidden(old); if (mine) s.putRaw("mangas", JsonObject(mapOf("id" to j(old.id), "u" to j(now), "del" to j(true), "to" to j(id), "read" to old.getOrElse("read") { j(emptyList()) }))) else s.tombstone("mangas", old.id, now)
+        loseCover(s, coverKey(old.id))
+        Pase(live(id)!!, rest) { s.batch {
+            val t = maxOf(System.currentTimeMillis(), now + 1); s.put("mangas", old.with("back" to j(t)), t)
+            if (before != null && !before.deleted) s.put("mangas", before, t) else s.putRaw("mangas", JsonObject(mapOf("id" to j(id), "u" to j(t), "del" to j(true), "to" to j(old.id), "read" to j(m.read))))
+            for (b in books) s.put("books", b, t); covers.forEach { it() }
+        } }
+    }
+    /** Los capítulos de `old` pasan al manga `id`. Devuelve cuántos, ya descargados, no están en él: quedan aparte, para seguir leyéndolos. */
+    internal fun adopt(old: Rec, id: String, books: List<Rec>, urlOf: (String) -> String?, keep: Boolean, now: Long): Int {
+        val m = live(id)!!; val new = m.objs("chapters").mapNotNullTo(HashSet()) { it.str("url") }; val taken = s.booksOf(id).mapTo(HashSet()) { it.str("chapter") }
+        val were = (old.objs("chapters") + old.objs("rest")).associateBy { it.str("url") }; val rest = ArrayList<Rec>()
+        for (b in books) { val was = b.str("chapter") ?: continue; val url = urlOf(was) ?: was.takeIf { it in new }
+            if (url != null) { if (taken.add(url)) s.put("books", b.with("manga" to j(id), "chapter" to j(url)), now) }
+            else if (keep && s.file(b.id) != null && taken.add(was)) { s.put("books", b.with("manga" to j(id)), now); rest += (were[was] ?: JsonObject(mapOf("url" to j(was), "name" to j(b.str("title"))))).let { c -> if ("from" in c) c else c.with("from" to j(old.str("sourceName"))) } } }
+        if (rest.isNotEmpty()) { val urls = rest.map { it.str("url")!! }; val done = old.strs("read").toHashSet(); s.put("mangas", m.with("rest" to JsonArray((m.objs("rest") + rest).distinctBy { it.str("url") }), "read" to j((m.strs("read") + urls.filter { it in done }).distinct())), now) }
+        return rest.size
+    }
+    /** Otro dispositivo seguía leyendo `was` cuando aquí ya había pasado a otra fuente (`dead`, su marca de borrado): lo que leyó de más pasa al nuevo. */
+    fun follow(was: Rec, dead: Rec, now: Long = System.currentTimeMillis()): Boolean {
+        var id = dead.str("to") ?: return false; for (i in 1..5) id = s.get("mangas", id)?.takeIf { it.deleted }?.str("to") ?: break
+        val m = live(id) ?: return false; val known = dead.strs("read").toHashSet(); val more = was.strs("read").filter { it !in known }; val books = s.booksOf(was.id); if (more.isEmpty() && books.isEmpty()) return false
+        val x = match(was.with("read" to j(more)), m.objs("chapters")); val read = (m.strs("read") + x.read).distinct()
+        if (read.size != m.strs("read").size) s.put("mangas", m.with("read" to j(read)), now)
+        adopt(was, id, books, x.urlOf, true, now); s.putRaw("mangas", dead.with("read" to j((known + more).toList()))); return true
     }
 }
+/** Un cambio de fuente hecho. `rest`: capítulos descargados que no están en la nueva. */
+class Pase(val manga: Rec, val rest: Int, private val back: () -> Unit) { fun undo() = back() }
 /** Apunta en el manga los capítulos que se terminaron (o dejaron de estarlo) como libros: así la lista sabe cuántos quedan sin leer los libros. */
 fun readIn(s: Store, id: String, urls: Collection<String>, on: Boolean = true) = s.batch {
     val m = s.get("mangas", id)?.takeIf { !it.deleted } ?: return@batch; val was = m.strs("read"); val u = urls.filter { it.isNotEmpty() }.toSet(); val now = if (on) (was + u).distinct() else was - u

@@ -13,6 +13,11 @@ private fun wear(s: Store, key: String, bytes: ByteArray, at: Long) { if (have(s
 /** Vuelve a la original que se guardó. Devuelve si la había; si no, la carátula queda por buscar. */
 private fun undress(s: Store, key: String): Boolean { if (have(s, key) == 0L) return s.cover(key) != null; val o = s.cover(orig(key)); if (o != null) { s.setCover(key, o.readBytes()); s.dropCover(orig(key)) } else s.dropCover(key); s.setLocal("cov:$key", null); return o != null }
 
+/** Guarda cómo está una carátula para poder volver a ponerla. */
+internal fun holdCover(s: Store, key: String): () -> Unit { val now = s.cover(key)?.readBytes(); val first = s.cover(orig(key))?.readBytes(); val at = s.local("cov:$key")
+    return { loseCover(s, key); now?.let { s.setCover(key, it) }; first?.let { s.setCover(orig(key), it) }; s.setLocal("cov:$key", at) } }
+internal fun loseCover(s: Store, key: String) { s.dropCover(key); s.dropCover(orig(key)); s.setLocal("cov:$key", null) }
+
 fun setOwnCover(s: Store, table: String, id: String, bytes: ByteArray, now: Long = System.currentTimeMillis()) = s.batch {
     val r = s.get(table, id)?.takeIf { !it.deleted } ?: return@batch; wear(s, coverOf(table, r), bytes, now)
     s.put(table, if (table == "books") r.with("cov" to j(now), "hasCover" to j(true)) else r.with("cov" to j(now)), now)

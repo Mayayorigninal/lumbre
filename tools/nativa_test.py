@@ -422,6 +422,14 @@ return {all:o,ids,big:hash,manga:id,device:await db.get('local','device')??null,
 # muchos autores que comparten nombre o apellido, y uno escrito de las formas que se ven en los archivos
 WRITERS = "(i>=590?['Dostoyevsky, Fyodor, 1821-1881','1866','Fiódor Dostoievski','Fedor Dostoevskij','Dostoevsky','Фёдор Достоевский','F. Dostoievski','Fyodor Dostoevsky, Fyodor','Fyodor Dostoyevsky','Dostojewski, Fjodor (1821-1881)'][i-590]:['Ana','Luis','Marta','Pedro','Elena','Hugo','Irene','Raúl','Sonia','Tomás','Vera','Óscar','Nadia','Bruno','Clara','Diego','Emma','Félix','Gloria','Iván'][i%20]+' '+['Abad','Bravo','Cano','Duarte','Espino','Ferrer','Galán','Huerta','Ibarra','Jurado','Lozano','Molina','Navas','Olmedo','Prieto','Quiroga','Rivas','Salas','Tejada','Urrutia','Valero','Zamora'][(i/20|0)%22])"
 
+# mangas con ritmos distintos, contando hacia atrás desde hoy, para «Próximos»
+RHYTHMS = """const day=864e5,noon=new Date().setHours(12,0,0,0),add=(k,title,ago,more={})=>db.put('mangas',{id:s.id+':'+k,source:s.id,sourceName:s.name,url:k,title,status:'En publicación',cats:[],read:[],followed:Date.now(),
+  chapters:ago.map((a,i)=>({url:k+'/'+(ago.length-i),name:'Capítulo '+(ago.length-i),number:ago.length-i,date:noon-a*day})),...more});
+const weeks=n=>[...Array(14)].map((_,i)=>n+i*7);
+await add('/r1','Ritmo semanal',weeks(4),{cats:['Seinen']});await add('/manga/1','Ritmo atrasado',weeks(9));
+await add('/r3','Ritmo irregular',[2,5,22,31,61,66,88,100,102,143,151,166,192]);await add('/r4','Ritmo parado',weeks(200));await add('/r5','Ritmo cerrado',weeks(20),{status:'Terminado'});await add('/r6','Ritmo anunciado',[-5,...weeks(3)]);
+"""
+
 
 def old_app(numbers_too, again=True):
     adb('install', '-g', OLD, timeout=300)
@@ -430,7 +438,7 @@ def old_app(numbers_too, again=True):
     p = Page()
     names = [n for n in ['quijote.epub', 'quijote.fb2', 'quijote.pdf', 'comic.cbz', 'quijote.docx'] if (SAMPLES / n).exists()]
     try:
-        seed = p.c.run('const NAMES=' + json.dumps(names) + ';' + (SEED.replace("'Autor '+i%40", WRITERS) if PART == 'autores' else SEED))
+        seed = p.c.run('const NAMES=' + json.dumps(names) + ';' + (SEED.replace("'Autor '+i%40", WRITERS) if PART == 'autores' else SEED.replace('await w(1500);', RHYTHMS + 'await w(1500);') if PART == 'proximos' else SEED))
     except (EOFError, ConnectionError):  # al estrenar el emulador, Android reinicia los servicios de Google y cierra las apps que los usan
         sh(f'pm clear {PKG}')
         if again:
@@ -1003,9 +1011,17 @@ def extensions(seed):
     tap('Fuente segunda'); tap('Ver la misma página en las dos'); ok(until(lambda: len([t for t, *_ in screen() if 'Página 1 de 3' in t]) == 2, 30), 'la misma página en las dos', seen()); shot('93-pareja')
     tap('Página siguiente', exact=True); ok(until(lambda: len([t for t, *_ in screen() if 'Página 2 de 3' in t]) == 2, 20), 'y pasan a la vez', seen()); back()
     before = rec('mangas', lambda r: 'espada' in r['title'])[0]
-    tap('Fuente segunda'); tap('Pasar a esta fuente'); time.sleep(2); shot('94-confirmar'); last('Cambiar de fuente'); time.sleep(3); shot('94-pasada')
+    tap('Fuente segunda'); tap('Pasar a esta fuente'); time.sleep(2); shot('94-confirmar'); last('Cambiar de fuente')
+    tap('Deshacer', 15, True); swords = lambda: rec('mangas', lambda r: 'espada' in r['title'])
+    ok(until(lambda: len(swords()) == 1 and swords()[0]['id'] == before['id'], 15), 'se puede deshacer el cambio de fuente', swords()); same = {k: swords()[0].get(k) for k in ('read', 'cats', 'sourceName')}; ok(same == {k: before.get(k) for k in same}, 'y vuelve como estaba', same)
+    if not see('Cambiar de fuente', 5): tab('Mi lista'); tap('La espada de papel')
+    tap('Cambiar de fuente'); ok(see('Mismo título, mismo autor', 40), 'dice por qué cree que es el mismo', seen()); shot('94-motivo')
+    tap('Fuente segunda'); tap('No es el mismo'); ok(until(lambda: swords()[0].get('nosame'), 10) and not see('Va 1 por delante', 1), 'recuerda que no es el mismo', seen()); tap('Deshacer', 10, True); ok(see('Fuente segunda', 10) and not swords()[0].get('nosame'), 'y se puede deshacer', seen())
+    tap('Fuente segunda'); tap('Pasar a esta fuente'); time.sleep(2); last('Cambiar de fuente'); time.sleep(3); shot('94-pasada')
     l = rec('mangas', lambda r: 'espada' in r['title']); ok(len(l) == 1 and l[0]['sourceName'].startswith('Fuente segunda') and len(l[0]['read']) >= len(before['read']) and l[0].get('cats') == before.get('cats'), 'cambia de fuente sin perder lo leído', l)
     back(); ok(see('Mi lista', 5), 'atrás lleva a la lista', seen())
+    # un capítulo que la otra fuente no tiene
+    tap('La espada de papel'); hold('Capítulo 4'); tap('Descargar', exact=True); ok(until(lambda: rec('books', lambda b: (b.get('chapter') or '').endswith('/4') and not b.get('online')), 60), 'descarga uno que solo está aquí', seen()); back()
     # el repositorio la retira
     CONTROL('retirada', True); tab('Extensiones'); tap('Actualizar lista'); ok(see('Sin mantenimiento', 40), 'avisa de una abandonada', seen()); shot('95-abandonada')
     tab('Mi lista'); tap('La espada de papel'); ok(see('Nadie mantiene ya esta fuente', 15), 'y lo dice en la ficha', seen()); shot('96-ficha'); back()
@@ -1018,6 +1034,8 @@ def extensions(seed):
     ok(see('→ Fuente de prueba', 40), 'busca varios a la vez', seen()); time.sleep(2); shot('98-resultado')
     ok(see('Pasar', 3, True), 'y no marca solo el que pierde capítulos', seen()); tap('La espada de papel'); tap('Pasar 1', exact=True); time.sleep(1); last('Pasar')
     ok(until(lambda: rec('mangas', lambda r: 'espada' in r['title'])[0]['sourceName'].startswith('Fuente de prueba'), 20), 'pasa los elegidos', seen()); back()
+    tab('Mi lista'); tap('La espada de papel'); ok(see('Descargados de Fuente segunda', 15), 'lo descargado de la fuente anterior sigue a la vista', seen()); shot('98-resto')
+    tap('Capítulo 4', exact=True); ok(until(lambda: see('Capítulo 4', 1) and not see('Descargados de', 1), 20), 'y se puede leer', seen()); shot('98-leido'); back(); back()
     # la que instaló Mihon en el sistema
     CONTROL('retirada', False); tab('Extensiones'); tap('Actualizar lista'); time.sleep(3); tap('Quitar', exact=True); time.sleep(1); shot('99-quitar')
     last('Quitar'); time.sleep(2)
@@ -1424,6 +1442,34 @@ def writers(seed):
     stop.set(); t.join(20); ok(0 < peak[0] < 600, 'sin gastar memoria de más', f'{peak[0]} MB'); print('      memoria máxima:', peak[0], 'MB'); ok(pid() == was, 'sin cerrarse')
 
 
+def upcoming(seed):
+    """«Próximos»: agenda, calendario, filtros y corregir el ritmo."""
+    seen = lambda: [t for t, *_ in screen()][:40]
+    def find(t, way=1):
+        for _ in range(8):
+            if see(t, 1): return True
+            sh(f'input swipe 500 {1700 if way > 0 else 900} 500 {900 if way > 0 else 1700} 400'); time.sleep(1)
+        return False
+    tab('Próximos'); ok(see('Sin mirar desde que tocaba', 30) and see('Ritmo atrasado', 3), 'aparta los que tocaban y no se han mirado', seen()); shot('230-agenda')
+    ok(find('Ritmo semanal'), 'el semanal tiene su día', seen()); ok(any('probable' in t for t in seen()), 'y dice que es probable', seen()); ok(find('Ritmo anunciado') and any('anunciado' in t for t in seen()), 'el que anuncia la fuente', seen())
+    ok(find('Irregulares (1)') and any('suele tardar' in t for t in seen()), 'el irregular no lleva día', seen()); shot('231-irregular'); ok(find('En pausa (1)') and find('Terminados (1)'), 'los parados y los cerrados, plegados', seen()); ok(not see('Ritmo cerrado', 1), 'de fábrica no se despliegan'); tap('Terminados (1)'); ok(find('Ritmo cerrado'), 'y se despliegan', seen()); shot('232-final')
+    find('Agenda', -1); tap('Calendario', exact=True); ok(see('probable', 10, True) and see('lun', 3), 'enseña el calendario', seen()); shot('233-mes')
+    ok(any(re.match(r'\d+: \d+ mangas?|\d+: 1 manga', t) for t in seen()) or any('manga' in t for t in seen()), 'con los días que tienen algo', seen())
+    ahead = time.localtime(time.time() + 5 * 86400); now = time.localtime()
+    if ahead.tm_mon != now.tm_mon: tap('Mes siguiente', exact=True); time.sleep(1)
+    at = see(f'{ahead.tm_mday}: ', 5); ok(at, 'el día anunciado está', seen())
+    if at: sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); ok(find('Ritmo anunciado'), 'y al tocarlo dice qué sale', seen()); shot('234-dia'); find('Agenda', -1)
+    tap('Mes siguiente', exact=True); time.sleep(1); ok(not see('Ritmo irregular', 1), 'lo irregular no entra en el calendario'); shot('235-siguiente'); tap('Hoy', exact=True)
+    tap('Agenda', exact=True); tap('Categorías'); tap('Seinen'); time.sleep(1); ok(find('Ritmo semanal') and not see('Ritmo irregular', 1), 'filtra por categoría', seen()); find('Agenda', -1); at = see('Agenda', 3, True)
+    tap('Seinen'); tap('Todas', exact=True); time.sleep(1)
+    find('Irregulares (1)'); tap('Opciones de Ritmo irregular'); tap('Corregir cuándo sale'); time.sleep(1); shot('236-corregir'); tap('Está en pausa'); tap('Guardar', exact=True)
+    ok(until(lambda: (rec('mangas', lambda r: r['title'] == 'Ritmo irregular')[0].get('pace') or {}).get('off'), 10), 'guarda lo que dice el usuario'); ok(find('En pausa (2)'), 'y le hace caso', seen())
+    find('Mirar los atrasados', -1); tap('Mirar los atrasados'); ok(until(lambda: not see('Mirar los atrasados', 1) and not see('Sin mirar desde', 1), 60), 'mira los atrasados cuando se pide', seen()); shot('237-mirados')
+    sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1'); time.sleep(4); shot('238-tumbado'); sh('settings put system user_rotation 0'); time.sleep(3)
+    sh('wm size 1800x2880; wm density 340'); sh('settings put system user_rotation 1'); time.sleep(6); shot('239-tablet'); ok(see('Mes siguiente', 10, True) and see('Son estimaciones', 3), 'en una tablet tumbada, agenda y calendario a la vez', seen())
+    sh('wm size reset; wm density reset; settings put system user_rotation 0'); time.sleep(3)
+
+
 def hold(name):
     at = see(name, 15, True)
     if not at:
@@ -1531,6 +1577,8 @@ def main():
             step(marks, seed)
         elif PART == 'autores':
             step(writers, seed)
+        elif PART == 'proximos':
+            step(upcoming, seed)
         elif PART == 'tareas':
             step(tasks, seed)
         elif PART == 'series':

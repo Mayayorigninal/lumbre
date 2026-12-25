@@ -510,9 +510,17 @@ class Motor(private val app: Application, private val apk: String, private val d
         val items = JSONArray()
         for (m in r.mangas) {
             mangas["$id:${m.url}"] = m
-            items.put(JSONObject().put("url", m.url).put("title", m.title).put("cover", cover(id, m)))
+            items.put(JSONObject().put("url", m.url).put("title", m.title).put("cover", cover(id, m)).also { o -> others(m)?.let { o.put("alt", it) }; m.author?.takeIf { it.isNotEmpty() }?.let { o.put("author", it) } })
         }
         return JSONObject().put("items", items).put("more", r.hasNextPage)
+    }
+    /** Sus otros nombres, si la extensión es de las que los dan. */
+    private fun others(m: SManga): JSONArray? = runCatching { m.altTitles }.getOrNull()?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.let { JSONArray(it) }
+    /** Las extensiones nuevas dan el número como texto («19a» es el primer trozo del 19); las demás, como siempre. */
+    private fun number(c: SChapter): Double {
+        val n = c.chapter_number.toDouble().takeIf { it.isFinite() } ?: -1.0; if (n >= 0) return n
+        val x = Regex("(\\d+(?:\\.\\d+)?)([a-i])?").matchEntire(runCatching { c.number }.getOrNull() ?: return n) ?: return n
+        return x.groupValues[1].toDouble() + (x.groupValues[2].firstOrNull()?.takeIf { '.' !in x.groupValues[1] }?.let { (it - 'a' + 1) / 10.0 } ?: 0.0)
     }
     private fun cover(source: String, m: SManga) = m.thumbnail_url?.takeIf { it.isNotEmpty() }?.let { "cover $source $it" }
 
@@ -535,12 +543,12 @@ class Motor(private val app: Application, private val apk: String, private val d
         val out = JSONArray()
         for (c in list) {
             chapters["$id:$url#${c.url}"] = c
-            out.put(JSONObject().put("url", c.url).put("name", c.name).put("number", c.chapter_number.toDouble().takeIf { it.isFinite() } ?: -1.0)
+            out.put(JSONObject().put("url", c.url).put("name", c.name).put("number", number(c))
                 .put("date", c.date_upload).put("group", c.scanlator).apply { if (c.memo.isNotEmpty()) put("memo", c.memo.toString()) })
         }
         return JSONObject().put("title", m.title).put("author", m.author).put("artist", m.artist).put("description", m.description)
             .put("genres", JSONArray(m.genres)).put("status", STATUS[m.status]).put("cover", cover(id, m)).put("chapters", out)
-            .apply { if (m.memo.isNotEmpty()) put("memo", m.memo.toString()) }
+            .apply { if (m.memo.isNotEmpty()) put("memo", m.memo.toString()); others(m)?.let { put("alt", it) } }
     }
 
     // ---- Capítulos página a página, para leer sin bajarlos enteros ----

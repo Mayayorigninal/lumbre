@@ -34,10 +34,17 @@ class AniList(private val s: Store, private val api: String = "https://graphql.a
         s.setLocal("anilist", JsonObject(mapOf("clientId" to j(clientId.trim()), "token" to j(code.trim()), "user" to user))); return user.str("name") ?: ""
     }
 
+    private val turn = longArrayOf(0)
     class Media(val id: Long, val title: String, val names: List<String>, val chapters: Long, val year: Long)
     fun search(text: String): List<Media> = ask("query(\$s:String){Page(perPage:10){media(search:\$s,type:MANGA,format_not:NOVEL){id title{romaji english native} synonyms chapters startDate{year}}}}", JsonObject(mapOf("s" to j(text))), account()?.str("token"))["Page"]!!.jsonObject.objs("media").map { x ->
         val t = x["title"]!!.jsonObject; val names = listOfNotNull(t.str("english"), t.str("romaji"), t.str("native"))
         Media(x.long("id"), names.firstOrNull() ?: "", names + x.strs("synonyms"), x.long("chapters"), (x["startDate"] as? JsonObject)?.long("year") ?: 0)
+    }
+    /** Los demás nombres de un manga: por su número en AniList o, sin él, si alguno coincide del todo. No hace falta cuenta. */
+    fun namesOf(titles: List<String>, id: Long = 0): List<String> {
+        synchronized(turn) { val wait = turn[0] + gap - System.currentTimeMillis(); if (wait > 0) Thread.sleep(wait); turn[0] = System.currentTimeMillis() }
+        if (id > 0) { val x = ask("query(\$i:Int){Media(id:\$i,type:MANGA){title{romaji english native} synonyms}}", JsonObject(mapOf("i" to j(id))), null)["Media"] as? JsonObject ?: return emptyList(); val t = x["title"] as? JsonObject; return listOfNotNull(t?.str("english"), t?.str("romaji"), t?.str("native")) + x.strs("synonyms") }
+        val want = titles.map(::plain).filter { it.isNotEmpty() }.toSet(); return search(titles.first()).singleOrNull { x -> x.names.any { plain(it) in want } }?.names.orEmpty()
     }
     private fun plain(t: String) = Normalizer.normalize(t, Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
     private fun patch(id: String, track: JsonObject) { s.get("mangas", id)?.takeIf { !it.deleted }?.let { s.put("mangas", it.with("track" to track)) } }

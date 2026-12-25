@@ -11,7 +11,9 @@ import java.util.zip.ZipFile
 // ---- Lo que no es un nombre ----
 
 private val NOBODY = setOf("admin", "administrador", "administrator", "administrateur", "user", "usuario", "utente", "owner", "propietario", "root", "guest", "invitado", "unknown", "un named", "unnamed", "no name", "noname", "none", "null", "nil", "na", "n a", "desconocido", "autor desconocido", "sin autor", "unknown author",
-    "autor", "author", "authors", "creator", "anonymous", "default", "test", "temp", "pc", "mi pc", "my pc", "hp", "dell", "acer", "asus", "lenovo", "toshiba", "samsung", "sony", "apple", "windows", "microsoft", "microsoft office user", "usuario de windows", "windows user", "scanner", "scan", "escaner", "epson", "canon", "xerox", "ricoh", "personal", "casa", "home", "equipo", "various", "varios", "titulo", "title")
+    "autor", "author", "authors", "creator", "anonymous", "default", "test", "temp", "pc", "mi pc", "my pc", "hp", "dell", "acer", "asus", "lenovo", "toshiba", "samsung", "sony", "apple", "windows", "microsoft", "microsoft office user", "usuario de windows", "windows user", "scanner", "scan", "escaner", "epson", "canon", "xerox", "ricoh", "personal", "casa", "home", "equipo", "various", "varios", "titulo", "title",
+    // lo que ponen las webs de manga cuando no lo saben
+    "updating", "actualizando", "en actualizacion", "em atualizacao", "tba", "tbd", "na", "n a", "none", "null", "unknown author", "autor desconocido", "sin autor", "not available", "dang cap nhat")
 private val PROGRAM = Regex("\\b(adobe|acrobat|indesign|pagemaker|framemaker|distiller|quarkxpress|libreoffice|openoffice|microsoft|pdftex|xetex|luatex|latex|ghostscript|pscript|calibre|itext|pdfcreator|cutepdf|primopdf|wkhtmltopdf|camscanner|foxit|nitro|abbyy|finereader|scansoft|epubconvert|z-?lib(rary)?|libgen|ebookelo|epublibre|lectulandia|papyrefb2)\\b", RegexOption.IGNORE_CASE)
 private val WEB = Regex("https?:|www\\.|\\w@\\w|\\.(com|org|net|es|info|ru|io|me|pdf|docx?|indd|qxd|tex|txt|rtf|html?)\\b", RegexOption.IGNORE_CASE)
 /** ¿Es algo que no puede ser el nombre de quien lo escribió? */

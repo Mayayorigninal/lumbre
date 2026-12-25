@@ -120,7 +120,7 @@ fun MangaView(s: Estado) {
 
 @Composable fun Waiting(text: String) = Column(Modifier.fillMaxSize().padding(24.dp, 80.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) { CircularProgressIndicator(); Text(text, color = pal.mut) }
 @Composable private fun Failed(error: String, more: (@Composable () -> Unit)? = null, retry: () -> Unit) = Empty("cloud", "No se pudo cargar", error) { Main("Reintentar", onClick = retry); more?.invoke() }
-@Composable private fun Group(text: String, modifier: Modifier = Modifier) = Text(text, modifier.fillMaxWidth().padding(18.dp, 14.dp, 18.dp, 6.dp).semantics { heading() }, pal.acc, fontWeight = FontWeight.SemiBold)
+@Composable fun Group(text: String, modifier: Modifier = Modifier) = Text(text, modifier.fillMaxWidth().padding(18.dp, 14.dp, 18.dp, 6.dp).semantics { heading() }, pal.acc, fontWeight = FontWeight.SemiBold)
 @Composable fun Chips(content: @Composable RowScope.() -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp, 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically, content)
 @Composable private fun Finder(label: String, value: String = "", onGo: (String) -> Unit) {
     var v by rememberSaveable(value) { mutableStateOf(value) }
@@ -224,7 +224,7 @@ private fun NewsTab(s: Estado) {
     } } }
 }
 /** «hace 5 minutos», «hace 2 horas» o la fecha. */
-private fun ago(t: Long): String { val m = ((System.currentTimeMillis() - t) / 60_000).toInt(); return if (m < 1) "ahora mismo" else if (m < 60) "hace ${few(m, "minuto", "minutos")}" else if (m < 24 * 60) "hace ${few(m / 60, "hora", "horas")}" else date(t) }
+fun ago(t: Long): String { val m = ((System.currentTimeMillis() - t) / 60_000).toInt(); return if (m < 1) "ahora mismo" else if (m < 60) "hace ${few(m, "minuto", "minutos")}" else if (m < 24 * 60) "hace ${few(m / 60, "hora", "horas")}" else date(t) }
 @Composable
 private fun NewsRow(s: Estado, x: Nuevo) {
     val title = x.m.str("title") ?: ""; val name = x.c.str("name") ?: ""; val c = if (x.read) pal.mut else pal.fg
@@ -246,21 +246,6 @@ private fun NewsRow(s: Estado, x: Nuevo) {
 private fun ChapterRow(icon: String, title: String, sub: String, read: Boolean, onClick: () -> Unit, menu: () -> Unit) = Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = menu, onClick = onClick).padding(18.dp, 6.dp, 4.dp, 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
     Ico(icon, tint = pal.mut); Column(Modifier.weight(1f)) { Text(title, color = if (read) pal.mut else pal.fg, fontWeight = if (read) null else FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis); if (sub.isNotEmpty()) Small(sub, lines = 1) }
     IconBtn("more", "Opciones de $title", tint = pal.mut, onClick = menu)
-}
-
-/** Calendario con lo previsto para cada manga de la lista. */
-@Composable
-private fun NextTab(s: Estado) {
-    val all = mangas(s) ?: return; val q = fold(s.query ?: ""); val now = remember(all) { System.currentTimeMillis() }
-    if (all.isEmpty()) return Empty("clock", "Nada previsto", "Cuando sigas un manga verás aquí cuándo se espera su próximo capítulo.")
-    val groups = remember(all, q) {
-        val l = all.filter { q in fold(it.str("title") ?: "") }.map { it to forecast(it, now) }; val (dated, rest) = l.partition { it.second.next != null }
-        dated.sortedBy { it.second.next }.groupBy { (_, f) -> if (f.next!! < startOf(now)) "Se esperaban ya" else up(dayName(f.next!!, now)) } + rest.sortedBy { (_, f) -> if (f.ended) 2 else if (f.paused) 1 else 0 }.groupBy { (_, f) -> if (f.ended) "Terminados" else if (f.paused) "En pausa" else "Sin fecha prevista" }
-    }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = bottom()) {
-        item { Small("Fechas estimadas por el ritmo de los últimos capítulos.", Modifier.padding(18.dp, 10.dp)) }
-        for ((k, l) in groups) { item(k) { Group(k) }; items(l, { it.first.id }) { (m, f) -> Row(Modifier.fillMaxWidth().clickable { s.openManga(m) }.padding(18.dp, 12.dp), Arrangement.spacedBy(12.dp)) { Text(m.str("title") ?: "", Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Small(if (f.every > 0 && !f.ended) "cada ${if (f.every == 1) "día" else "${f.every} días"}" else m.str("status") ?: "") } } }
-    }
 }
 
 // ---- Fuentes ----
@@ -300,9 +285,9 @@ private fun Estado.findEverywhere(p: EnTodas, query: String) {
     p.job?.cancel(); p.rows.clear(); p.bad.clear(); p.total = -1; p.done = 0; p.error = null
     p.job = scope.launch { try {
         val l = (motores.sources.value ?: source("sources").jsonArray.map { it.jsonObject }).distinctBy { it.id }.filter { visible(it) && it.str("id") != p.from?.str("source") }.sortedWith(compareBy(BY_NAME) { it.str("name") ?: "" }); p.total = l.size
-        val left = ArrayDeque(l) // de cuatro en cuatro
+        val left = ArrayDeque(l); val names = if (p.from != null && query == p.query0) namesOf(p.from) else listOf(query); val rank = HashMap<Rec, Triple<Boolean, Int, Double>>() // lo más parecido, arriba y en tu idioma. De cuatro en cuatro
         List(4) { launch { while (true) { val x = left.removeFirstOrNull() ?: break
-            try { val r = source("browse", "source" to x["id"]!!, "type" to j("search"), "page" to j(1), "query" to j(query), "filters" to JsonArray(emptyList())).jsonObject.objs("items").distinctBy { it.str("url") }.take(20); if (r.isNotEmpty()) p.rows += x to r.map { it.with("source" to x["id"]!!, "sourceName" to j(x.str("name"))) } }
+            try { val r = source("browse", "source" to x["id"]!!, "type" to j("search"), "page" to j(1), "query" to j(query), "filters" to JsonArray(emptyList())).jsonObject.objs("items").distinctBy { it.str("url") }.take(20); if (r.isNotEmpty()) { val look = r.map { it to firstLook(names, it) }.sortedWith(compareBy({ it.second.first }, { -it.second.second })); p.rows += x to look.map { it.first.with("source" to x["id"]!!, "sourceName" to j(x.str("name"))) }; rank[x] = Triple(sameLang(x.str("lang"), Locale.getDefault().language) == false, look[0].second.first, -look[0].second.second); p.rows.sortWith(compareBy({ rank[it.first]?.second }, { rank[it.first]?.first }, { rank[it.first]?.third })) } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { p.bad += x.str("name") ?: "" }
             p.done++
         } } }.forEach { it.join() }
@@ -360,13 +345,13 @@ private fun Estado.ownSheet(m: Rec, l: List<Serie>, used: Set<Chapter>) = sheet(
 fun Estado.moveTo(from: Rec, to: Rec, known: Rec? = null) = task {
     busy = "Comparando capítulos…"; val d = try { known ?: io { manga.lista.details(to) } } finally { busy = null }
     val old = io { manga.here.pin(from.id); manga.lista.live(from.id) } ?: throw Exception("Ese manga ya no está en tu lista"); val n = d.objs("chapters").size; if (n == 0) throw Exception("En esa fuente no tiene capítulos")
-    val m = io { match(old, d.objs("chapters"), db.booksOf(old.id)) }
-    val text = listOf("«${d.str("title")?.ifEmpty { null } ?: to.str("title")}» tiene ahí $n capítulos; en la fuente actual hay ${old.objs("chapters").size}.", if (m.total > 0) "Se reconocen ${m.kept} de los ${m.total} que has leído." else "", "Se conservan las categorías, AniList y lo descargado. El de la fuente actual saldrá de tu lista.").filter { it.isNotEmpty() }.joinToString(" ")
+    val (m, rest) = io { val b = db.booksOf(old.id); val m = match(old, d.objs("chapters"), b); m to b.count { x -> x.id in here && x.str("chapter")?.let(m.urlOf) == null } }
+    val text = listOf("«${d.str("title")?.ifEmpty { null } ?: to.str("title")}» tiene ahí $n capítulos; en la fuente actual hay ${old.objs("chapters").size}.", if (m.total > 0) "Se reconocen ${m.kept} de los ${m.total} que has leído." + (if (m.kept < m.total) " Los demás no están claros y quedarán sin leer." else "") else "", "Se conservan las categorías, la carátula, AniList y lo descargado." + (if (rest > 0) " ${few(rest, "capítulo descargado", "capítulos descargados")} no están ahí: seguirán en su ficha, aparte." else ""), "El de la fuente actual saldrá de tu lista; se puede deshacer.").filter { it.isNotEmpty() }.joinToString(" ")
     if (!confirm("Pasar a ${to.str("sourceName")}", text, "Cambiar de fuente")) return@task
-    val next = io { manga.lista.migrate(old, to, d) }
+    val pass = io { manga.lista.move(old, to, d) }; val next = pass.manga
     // la ficha del manga anterior, que está debajo, pasa a ser la del nuevo
     val at = trail.indexOfFirst { it is EnManga && it.first.id == from.id || it is EnComparar && it.from.id == from.id }; if (at >= 0) while (trail.size > at) trail.removeAt(trail.lastIndex) else trail.removeAt(trail.lastIndex)
-    (trail.lastOrNull() as? EnVarios)?.tries?.removeAll { it.m.id == from.id }; if (trail.lastOrNull() !is EnVarios) openManga(next); toast("Fuente cambiada")
+    (trail.lastOrNull() as? EnVarios)?.tries?.removeAll { it.m.id == from.id }; if (trail.lastOrNull() !is EnVarios) openManga(next); undo("Pasado a ${to.str("sourceName")}") { pass.undo(); scope.launch { trail.indexOfLast { it is EnManga && it.first.id == next.id }.let { if (it >= 0) trail[it] = EnManga(old) } } }
 }
 
 // ---- Ficha de un manga ----
@@ -430,8 +415,12 @@ private fun MangaScreen(s: Estado, p: EnManga) {
             m.str("description")?.ifEmpty { null }?.let { d -> var all by rememberSaveable { mutableStateOf(false) }; Text(d, Modifier.clickable { all = !all }, maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis); if (all && m.strs("genres").isNotEmpty()) Small(m.strs("genres").joinToString(" · ")) }
             Segment(DIRS, m.str("dir") ?: "rtl") { d -> if (!followed) p.m = p.m.with("dir" to j(d)); s.task { s.io { mg.direct(JsonObject(mapOf("id" to j(""), "manga" to j(m.id))), d) } } }
             p.error?.let { Small("No se han podido buscar capítulos nuevos: $it", color = pal.bad) }
-            if (!local) Small(describe(forecast(m))); Small(few(list.size, "capítulo", "capítulos"))
+            if (!local) Row(verticalAlignment = Alignment.CenterVertically) { Small(tell(m, mg.plan(m)), Modifier.weight(1f)); if (followed) TextButton({ s.paceSheet(m) }) { Text("Corregir") } }; Small(few(list.size, "capítulo", "capítulos"))
         }; HorizontalDivider(color = pal.line) }
+        val rest = m.objs("rest").filter { books[it.str("url")]?.let { b -> b.id in s.here } == true }.sortedByDescending { numberOf(it) ?: -1.0 }
+        if (rest.isNotEmpty()) { item("rest") { Group("Descargados de ${rest.mapNotNull { it.str("from") }.distinct().joinToString(" y ").ifEmpty { "la fuente anterior" }}") }
+            items(rest, { "rest ${it.str("url")}" }) { c -> val r = done(c); ChapterRow(if (r) "check" else "save", c.str("name") ?: "", "No está en la fuente de ahora", r, { s.readChapter(m, c) }) { s.menu(c.str("name") ?: "", listOf(Option("book", "Leer") { s.readChapter(m, c) }, Option("check", if (r) "Marcar como no leído" else "Marcar como leído") { s.task { s.io { mg.lista.markRead(m.id, listOf(c.str("url")!!), !r) } } }, Option("trash", "Borrar la descarga") { s.task { s.io { s.db.dropFile(books[c.str("url")]!!.id) } } })) } }
+            item("ahora") { Group("De ${m.str("sourceName")}") } }
         items(back, { it.str("url") ?: "" }) { c ->
             val b = books[c.str("url")]; val mine = own[c.str("url")]; val here = b != null && b.id in s.here || mine != null; val r = done(c); val at = list.indexOf(c)
             ChapterRow(if (r) "check" else if (here && !local) "save" else "book", c.str("name") ?: "", listOfNotNull(c.long("date").takeIf { it > 0 }?.let(::date), c.str("group")?.ifEmpty { null }, (mine?.let { "descargado en ${apps[it.file] ?: "el dispositivo"}" } ?: "descargado").takeIf { here && !local }, b?.progress?.takeIf { !r && it > 0 }?.let { "leído ${pct(it)}" }).joinToString(" · "), r, { s.readChapter(m, c) }) {
@@ -501,7 +490,7 @@ private fun Estado.repoMenu(r: Rec) = menu(r.str("name") ?: "", listOf(r.str("we
     Option("trash", "Quitar repositorio") { task { if (confirm("Quitar repositorio", "Dejarás de recibir extensiones y actualizaciones de «${r.str("name")}».", "Quitar", true)) { source("removeRepo", "url" to r["url"]!!); motores.reload() } } }))
 private fun Estado.mangaSettings(all: List<Rec>) = sheet("Ajustes de manga") { Column(Modifier.padding(horizontal = 20.dp)) {
     prefs.version.intValue; val on = langs(); val langs = remember { (all.mapNotNull { it.str("lang") } + on).distinct().sortedWith(compareBy(BY_NAME, ::langName)) }
-    Toggle("Tener listo el capítulo siguiente", manga.local("mangaAhead")) { prefs.saveLocal("mangaAhead" to j(it)) }; Toggle("Mostrar contenido para adultos", prefs.local("mangaAdult")) { prefs.saveLocal("mangaAdult" to j(it)) }
+    Toggle("Tener listo el capítulo siguiente", manga.local("mangaAhead")) { prefs.saveLocal("mangaAhead" to j(it)) }; Toggle("Buscar otros nombres en AniList", manga.local("mangaNames")) { prefs.saveLocal("mangaNames" to j(it)) }; Small("Al cambiar de fuente, si un manga no aparece por su título, se le preguntan a AniList sus otros nombres. No hace falta cuenta y nunca se pregunta por los ocultos."); Toggle("Mostrar contenido para adultos", prefs.local("mangaAdult")) { prefs.saveLocal("mangaAdult" to j(it)) }
     Text("Idiomas", Modifier.padding(top = 10.dp), pal.acc, fontWeight = FontWeight.SemiBold)
     for (x in langs) Toggle(langName(x), x in on) { v -> prefs.saveLocal("mangaLangs" to j((if (v) on + x else on - x).joinToString(","))) }
 } }
