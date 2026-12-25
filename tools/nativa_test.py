@@ -1305,7 +1305,7 @@ def veiled(seed):
             section(name); time.sleep(1.5); l = [t for t, *_ in screen()]
             if name == 'Formatos': tap('CBZ', exact=True); time.sleep(1); l += [t for t, *_ in screen()]  # dentro del formato, los no ocultos
             if name == 'Autores':  # lo de prueba queda al final
-                for _ in range(14): sh('input swipe 500 1900 500 400 80')
+                for _ in range(16): sh('input swipe 500 1900 500 400 160')  # más rápido, a veces cuenta como un toque
                 time.sleep(1); l += [t for t, *_ in screen()]; shot('169-autores-final'); print('      final de Autores:', l[-14:])
             if name == 'Descargas': tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5); l += [t for t, *_ in screen()]; sh('input keyevent 4 4')
             if hit := {t for t in l if any(w in t.lower() for w in words)}: out[name] = sorted(hit)[:4]
