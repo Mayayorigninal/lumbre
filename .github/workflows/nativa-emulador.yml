@@ -45,6 +45,10 @@ jobs:
         run: |
           # si este cambio también toca la app, se espera a su compilación
           sleep 5; while gh run list -R "$REPO" --workflow nativa.yml --commit "$GITHUB_SHA" --json status -q '.[].status' | grep -qv completed; do sleep 10; done
+          # recién subido, GitHub aún no la ha dado de alta y se probaría la versión anterior: el APK no puede ser de antes del último cambio en android/
+          old() { sha="$(gh api "repos/$REPO/actions/artifacts?name=nativa-prueba&per_page=50" -q '[.artifacts[]|select(.expired|not)]|sort_by(.created_at)|last|.workflow_run.head_sha')"
+            [ "$sha" != "$GITHUB_SHA" ] && gh api "repos/$REPO/compare/$sha...$GITHUB_SHA" -q '.files[].filename' | grep -q '^android/'; }
+          for i in $(seq 100); do old || break; [ "$i" = 100 ] && { echo 'No hay un APK de esta versión'; exit 1; }; sleep 12; done
           # lo último que compiló «Android nativo», y el APK con devtools de la 0.3 que hizo «Prueba en Android»
           for x in nativa-prueba:nueva extension-prueba:extension apk-prueba:anterior; do
             id="$(gh api "repos/$REPO/actions/artifacts?name=${x%%:*}&per_page=50" -q '[.artifacts[]|select(.expired|not)]|sort_by(.created_at)|last|"\(.id) \(.workflow_run.head_sha) \(.created_at)"')"
