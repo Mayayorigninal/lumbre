@@ -1173,7 +1173,7 @@ def choose(seed):
         back()
     # varios desde una fuente
     tab('Fuentes'); tap('Fuente de prueba'); see('Otra historia', 30); hold('Otra historia'); ok(see('1 seleccionado', 5), 'en una fuente se selecciona', seen())
-    tap('Otros casos'); ok(see('2 seleccionados', 5), 'y se suman con un toque', seen()); shot('133-fuente'); pick_chip('Seguir')
+    tap('Otros casos'); ok(see('2 seleccionados', 5), 'y se suman con un toque', seen()); shot('133-fuente'); pick_chip('Añadir a mi lista')
     ok(until(lambda: len(mangas()) == 3 and all(m.get('chapters') for m in mangas().values()), 40), 'se siguen a la vez y traen sus capítulos', {k: len(m.get('chapters') or []) for k, m in mangas().items()}); back()
     # categorías de varios
     tab('Mi lista'); hold('Otra historia'); ok(see('1 seleccionado', 5), 'en la lista se selecciona sin entrar', seen()); tap('Otros casos'); shot('134-lista'); pick_chip('Categorías'); tap('Nueva categoría'); sh("input text 'Pendientes'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2); shot('135-categorias')
@@ -1352,7 +1352,7 @@ def tasks(seed):
     seen = lambda: [t for t, *_ in screen()][:40]
     adb('reverse', 'tcp:8099', 'tcp:8099'); files = lambda: set(sh(f'ls {DATA}/files/libros', check=False).split()); go = lambda: sh(f'am start -W -n {PKG}/.MainActivity')
     note = lambda: sh(f"dumpsys notification --noredact | grep -A60 'pkg={PKG}' | grep -E 'android.(title|text)='", check=False)
-    tab('Fuentes'); tap('Fuente de prueba'); tap('Casos raros'); see('Dobles', 30, True); tap('Seguir', exact=True); time.sleep(2)
+    tab('Fuentes'); tap('Fuente de prueba'); tap('Casos raros'); see('Dobles', 30, True); tap('Añadir a mi lista', exact=True); time.sleep(2)
     CONTROL('caracol', True); was = files()
     for _ in range(4):
         if see('Lento', 2, True): break
@@ -1477,6 +1477,47 @@ def upcoming(seed):
     sh('wm size reset; wm density reset; settings put system user_rotation 0'); time.sleep(3)
 
 
+def adding(seed):
+    """Añadir desde una fuente sin haber leído, una extensión que falla, más del mismo autor, buscar con signos y que lo oculto desaparezca al momento."""
+    seen = lambda: [t for t, *_ in screen()][:40]
+    mangas = lambda: {m['title']: m for m in rec('mangas')}
+    hidden = lambda: next((r['value'].get('hidden') or [] for r in rec('prefs') if r['id'] == 'manga'), [])
+    off = lambda t: bool(set((mangas().get(t) or {}).get('cats') or []) & set(hidden()))
+    adb('reverse', 'tcp:8099', 'tcp:8099')
+    # la extensión falla del todo: aun así, la ficha y sus botones están
+    CONTROL('roto', True); tab('Fuentes'); tap('Fuente de prueba'); see('Otra historia', 30); tap('Otra historia')
+    ok(see('No se pudo cargar', 30) and see('Añadir a mi lista', 3, True) and see('Categorías', 2, True) and see('Ocultar', 2, True), 'sin capítulos, la ficha y sus botones están', seen()); shot('220-roto')
+    ok(see('no ha entendido', 3) and not see('getClass', 1), 'y dice en español qué ha pasado', seen())
+    CONTROL('roto', False); CONTROL('nulo', True); tap('Reintentar', exact=True); ok(see('Capítulo 3', 30, True), 'si solo falla la ficha, los capítulos se leen', seen()); shot('221-sin-ficha'); CONTROL('nulo', False); back()
+    # otro, sin leerlo
+    tap('Casos raros'); ok(see('Autora de prueba', 30, True) and 'Casos raros' not in mangas(), 'el autor se ve antes de añadirlo', seen()); shot('222-ficha')
+    tap('Autora de prueba', exact=True); ok(see('Más de Autora de prueba', 8) and see('Buscar en todas las fuentes', 2), 'tocar al autor busca lo demás suyo', seen()); shot('223-autor')
+    tap('Buscar en Fuente de prueba'); ok(see('Mangas de «Autora de prueba»', 30) and see('Otros casos', 5), 'con el filtro de autor de la fuente', seen()); shot('224-del-autor'); back()
+    tap('Autora de prueba', exact=True); tap('Buscar en todas las fuentes'); ok(see('Otra historia', 30), 'y en todas', seen()); shot('225-todas'); back()
+    tap('Ocultar', exact=True); ok(see('directamente como oculto', 5), 'se puede añadir ya oculto', seen()); last('Ocultar'); ok(see('Proteger lo oculto', 8), 'ofrece el PIN', seen()); tap('Ahora no', exact=True)
+    ok(until(lambda: off('Casos raros'), 10), 'y va directo a lo oculto', mangas().get('Casos raros', {}).get('cats')); time.sleep(1)
+    see('Otros casos', 20); tap('Otros casos'); see('Autora de prueba', 30); tap('Categorías', exact=True); ok(see('Ocultar: solo se verá', 8), 'desde Categorías se puede ocultar', seen()); shot('226-categorias'); tap('Ocultar: solo se verá')
+    ok(until(lambda: off('Otros casos'), 10) and until(lambda: len(mangas()['Otros casos'].get('chapters') or []) > 0, 20), 'y también queda oculto, con sus capítulos', mangas().get('Otros casos', {}).get('cats')); time.sleep(1)
+    # buscar con signos
+    see('Buscar en Fuente', 10); tap('Buscar en Fuente'); sh("input text 'historia!!'"); sh('input keyevent 66'); ok(see('Se ha buscado', 30) and see('Otra historia', 5), 'con signos también lo encuentra, y lo dice', seen()); shot('227-signos')
+    tab('Mi lista'); ok(see('La espada de papel', 10) and not see('Casos raros', 1) and not see('Otros casos', 1), 'nada de lo oculto está en la lista', seen())
+    tap('Buscar', exact=True); sh("input text 'papel!%s-%sespada'"); time.sleep(1.5); ok(see('La espada de papel', 5, True), 'en la lista se busca sin que importen los signos ni el orden', seen()); shot('228-lista')
+    for _ in range(3):
+        if see('Menú', 1, True): break
+        back()
+    # lo oculto se va al momento y no asoma en «Leyendo», ni con lo oculto abierto
+    tap('La espada de papel'); see('Capítulo 3', 40); k = logged(); tap('Capítulo 2', exact=True); opened(k); time.sleep(2); sh('input tap 80 1200'); time.sleep(2); back(); back()
+    section('Leyendo ahora'); ok(see('La espada de papel', 8), 'lo que se lee está en Leyendo', seen())
+    tab('Mi lista'); hold('La espada de papel'); pick_chip('Ocultar'); ok(until(lambda: not see('La espada de papel', 0), 6), 'al ocultarlo se va de la lista sin salir de ella', seen()); shot('229-al-momento'); ok(off('La espada de papel'), 'y está oculto')
+    section('Leyendo ahora'); ok(not see('La espada de papel', 2), 'tampoco está en Leyendo', seen())
+    tab('Mi lista'); at = see('Organizar', 5, True) or see('Todos (', 5)
+    for _ in range(4):
+        if see('Ocultas', 1, True): break
+        sh(f'input swipe 900 {at[1]} 300 {at[1]} 300'); time.sleep(1)
+    tap('Ocultas', exact=True); ok(see('La espada de papel', 10) and see('Casos raros', 3), 'en Ocultas están', seen()); shot('230-ocultas')
+    section('Leyendo ahora'); ok(not see('La espada de papel', 2), 'y abiertas tampoco asoma en Leyendo', seen()); shot('231-leyendo')
+
+
 def hold(name):
     at = see(name, 15, True)
     if not at:
@@ -1516,7 +1557,7 @@ def tablet():
         if see(t, 2, True): tap(t, exact=True)
     tab('Extensiones'); tap('Añadir repositorio', exact=True); time.sleep(1); tap('Dirección del repositorio'); sh("input text 'http://127.0.0.1:8099/index.json'"); time.sleep(1); tap('Continuar', exact=True); time.sleep(1); last('Añadir')
     ok(see('Prueba', 30, True), 'añade un repositorio'); shot('0-repo'); tap('Instalar', exact=True); ok(until(lambda: see('Instaladas', 1), 40), 'e instala una extensión'); time.sleep(2)
-    tab('Fuentes'); tap('Fuente de prueba'); tap('La espada de papel'); see('Capítulo 3', 30); tap('Seguir', exact=True); time.sleep(2); back(); back()
+    tab('Fuentes'); tap('Fuente de prueba'); tap('La espada de papel'); see('Capítulo 3', 30); tap('Añadir a mi lista', exact=True); time.sleep(2); back(); back()
     ok(len(rec('mangas')) == 1, 'y sigue un manga')
 
 
@@ -1586,6 +1627,8 @@ def main():
             step(writers, seed)
         elif PART == 'proximos':
             step(upcoming, seed)
+        elif PART == 'anadir':
+            step(adding, seed)
         elif PART == 'tareas':
             step(tasks, seed)
         elif PART == 'series':

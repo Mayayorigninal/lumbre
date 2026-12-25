@@ -134,7 +134,7 @@ suspend fun Estado.prompt(title: String, value: String = "", yes: String = "Guar
     sheet(title, dialog = true, onClose = { r.complete(null) }, actions = { close -> TextButton(close) { Text("Cancelar") }; Main(yes) { task { val t = v.value.trim(); bad.value = check(t); if (bad.value == null) { r.complete(t); close() } } } }) { close ->
         val focus = remember { FocusRequester() }
         text?.let { Small(it) }
-        OutlinedTextField(v.value, { v.value = it }, Modifier.fillMaxWidth().focusRequester(focus), label = label?.let { { Text(it) } }, singleLine = !area, minLines = if (area) 4 else 1, isError = bad.value != null, supportingText = bad.value?.let { { Text(it) } },
+        OutlinedTextField(v.value, { v.value = if (area) it else lumbre.nucleo.oneLine(it) }, Modifier.fillMaxWidth().focusRequester(focus), label = label?.let { { Text(it) } }, singleLine = !area, minLines = if (area) 4 else 1, isError = bad.value != null, supportingText = bad.value?.let { { Text(it) } },
             visualTransformation = if (pin) PasswordVisualTransformation() else VisualTransformation.None, keyboardOptions = if (pin) KeyboardOptions(keyboardType = KeyboardType.NumberPassword) else KeyboardOptions.Default)
         extra?.invoke(close)
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }

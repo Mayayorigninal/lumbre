@@ -63,7 +63,7 @@ fun newsLine(title: String, names: List<String>, hidden: Boolean) = if (hidden) 
 
 /** Operaciones sobre la lista de manga guardada en `s`. */
 class Lista(val s: Store, private val f: Fuentes) {
-    fun details(m: Rec): Rec = f.call("details", JsonObject(listOf("source", "url", "title", "memo").associateWith { m[it] ?: JsonNull }.filterValues { it !is JsonNull })).jsonObject.let { d ->
+    fun details(m: Rec): Rec = f.call("details", JsonObject(listOf("source", "url", "title", "memo", "cover", "author", "artist", "description").associateWith { m[it] ?: JsonNull }.filterValues { it !is JsonNull })).jsonObject.let { d ->
         // hay webs que repiten un capítulo, y dos iguales en una lista cierran la pantalla
         d.with("chapters" to JsonArray(numbered(d.objs("chapters").distinctBy { it.str("url") }, d.str("title")?.ifEmpty { null } ?: m.str("title") ?: ""))) }
     /** Guarda lo que trae la fuente con su propia marca, sin competir con lo leído en otro dispositivo (ver Sincronizar.kt). */

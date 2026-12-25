@@ -14,7 +14,7 @@ PAGES = {1: 5, 2: 4, 3: 3, 4: 12, 5: 1}
 # fallos que se repiten en las apps de este tipo. 7 y 8 tienen las mismas páginas; 9, ninguna
 MORE = {6: 'Cortada', 7: 'Aviso uno', 8: 'Aviso dos', 9: 'Vacío'}
 PAGES |= {6: 3, 7: 1, 8: 1, 9: 0}
-CONTROL = {'cortada': False, 'tortuga': False, 'caracol': False, 'falla': False, 'robot': False, 'caida': False, 'version': False, 'retirada': False}  # version: ofrece la siguiente; retirada: el repositorio ya no la tiene
+CONTROL = {'cortada': False, 'tortuga': False, 'caracol': False, 'falla': False, 'robot': False, 'caida': False, 'version': False, 'retirada': False, 'nulo': False, 'roto': False}  # nulo: la extensión falla al leer la ficha; roto: y también los capítulos; version: ofrece la siguiente; retirada: el repositorio ya no la tiene
 ASKED = []  # páginas pedidas, para saber qué se adelanta
 
 
@@ -93,7 +93,7 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p.startswith('/busca/'):
             found = [i for i, t in enumerate(MANGA) if p[7:].lower() in t.lower()]
             if chosen not in ('', '0,0,false,,0true,0000'):  # los filtros de la extensión de prueba, si no son los de fábrica
-                found = [1] if chosen == '0,1,true,Ana,1false,1200' else []
+                found = [1] if chosen == '0,1,true,Ana,1false,1200' else [0, 1, 2, 3] if chosen == '0,0,false,Autora de prueba,0true,0000' else []
             body = '\n'.join(line(i) for i in found if i == 0 or not second)
         elif p == '/nuevo':
             TOTAL['n'] += 1
@@ -108,6 +108,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('X-Mas', '1' if more else '0')
+        if re.fullmatch(r'/manga/\d', p) and (CONTROL['nulo'] or CONTROL['roto']):
+            self.send_header('X-Nulo', '2' if CONTROL['roto'] else '1')
         self.end_headers()
         self.wfile.write(body)
 

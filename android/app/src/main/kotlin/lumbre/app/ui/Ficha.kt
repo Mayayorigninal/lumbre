@@ -107,10 +107,10 @@ fun Estado.about(id: String, onOpen: ((String?) -> Unit)? = null) = sheet("Acerc
 
 @Composable
 fun QuotesView(s: Estado) {
-    val v by s.db.version.collectAsState(); val books = s.items ?: return; val q = fold(s.query ?: "")
+    val v by s.db.version.collectAsState(); val books = s.items ?: return; val q = Buscado(s.query ?: "")
     val all by produceState<List<Rec>?>(null, v) { value = withContext(Dispatchers.IO) { s.notes().asReversed() } }
     val by = remember(books) { books.associateBy { it.id } }
-    val list = remember(all, by, q) { all?.filter { a -> val b = by[a.str("book")]; b != null && (q.isEmpty() || q in fold("${a.str("text")} ${a.str("note")} ${b.title}")) } } ?: return
+    val list = remember(all, by, q) { all?.filter { a -> val b = by[a.str("book")]; b != null && (q.isEmpty() || q.hits("${a.str("text")} ${a.str("note")} ${b.title}")) } } ?: return
     if (list.isEmpty()) return Empty("quote", if (q.isEmpty()) "Aún no hay citas" else "Sin resultados", if (q.isEmpty()) "Selecciona texto mientras lees y elige un color para guardarlo aquí." else "Ninguna cita coincide.")
     Quick({ i -> list.getOrNull(i - 1)?.let { monthOf(it.long("created")) } }) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) {
         item { Row(Modifier.padding(16.dp, 8.dp)) { Chip("Exportar a Markdown", icon = "save") { s.exportQuotes(list, null) } } }

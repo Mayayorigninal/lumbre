@@ -43,8 +43,10 @@ import lumbre.app.datos.Item
 import lumbre.app.datos.SORTS
 import lumbre.app.datos.fold
 import lumbre.app.lector.Reader
+import lumbre.nucleo.Buscado
 import lumbre.nucleo.id
 import lumbre.nucleo.j
+import lumbre.nucleo.oneLine
 import lumbre.nucleo.str
 import lumbre.nucleo.yes
 
@@ -138,7 +140,7 @@ private fun Drawer(s: Estado, ready: Boolean, go: (String) -> Unit) = ModalDrawe
     Spacer(Modifier.fillMaxWidth()); if (!ready) return@ModalDrawerSheet
     val items = s.items.orEmpty()
     // se cuenta una vez por cada cambio de la biblioteca, no en cada fotograma del menú
-    val counts = remember(items) { SECTIONS.filterNotNull().associate { x -> x.id to when { x.filter != null -> items.count(x.filter); x.group != null -> items.filter { !it.trash }.flatMapTo(HashSet(), x.group).size; else -> 0 } } }
+    val counts = remember(items, s.veiled) { val seen = items.filter { it.id !in s.veiled }; SECTIONS.filterNotNull().associate { x -> x.id to when { x.id == "hidden" -> items.count(x.filter!!); x.filter != null -> seen.count(x.filter); x.group != null -> seen.filter { !it.trash }.flatMapTo(HashSet(), x.group).size; else -> 0 } } }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         for (x in SECTIONS) if (x?.id == "docs" && counts["docs"] == 0 || x?.id == "hidden" && s.secret == 0) continue else if (x == null) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = pal.line) else {
             val on = if (x.id == "incognito") s.app.incognito else x.id == s.section
@@ -157,7 +159,7 @@ private fun TopBar(s: Estado, sec: Sec, menu: () -> Unit) = CompositionLocalProv
         if (q != null) {
             val focus = remember { FocusRequester() }
             IconBtn("back", "Cerrar búsqueda") { s.query = null }
-            BasicField(q, { s.query = it }, Modifier.weight(1f).focusRequester(focus))
+            BasicField(q, { s.query = oneLine(it).trimStart() }, Modifier.weight(1f).focusRequester(focus))
             LaunchedEffect(Unit) { focus.requestFocus() }
         } else {
             if (s.trail.isNotEmpty()) IconBtn("back", "Volver") { s.trail.removeAt(s.trail.lastIndex) } else if (s.group != null) IconBtn("back", "Volver") { s.group = null } else IconBtn("menu", "Menú", onClick = menu)
@@ -188,11 +190,12 @@ private val EMPTY = mapOf("hidden" to ("Nada oculto" to "Oculta un libro o un do
 @Composable
 private fun Books(s: Estado, sec: Sec) {
     if (sec.id == "hidden" && !s.app.hiddenOpen) return Empty("lock", "Libros y documentos ocultos", if (s.manga.hasPin) "Hace falta tu PIN para verlos." else "No tienen PIN: quien coja este dispositivo puede abrirlos. Ábrelos y pulsa «Poner PIN» para protegerlos.") { Main("Abrir") { s.task { s.unlock() } } }
-    val all = s.items ?: return; val app = s.prefs.of("app"); val view = app.str("view") ?: "full"; val q = fold(s.query ?: ""); val group = s.group
+    val every = s.items ?: return; val off = s.veiled; val all = remember(every, off, sec) { if (sec.id == "hidden" || off.isEmpty()) every else every.filter { it.id !in off } } // abierto o no, lo oculto solo se ve en «Ocultos»
+    val app = s.prefs.of("app"); val view = app.str("view") ?: "full"; val q = Buscado(s.query ?: ""); val group = s.group
     if (sec.group != null && group == null) return Groups(s, sec, all, q) { Nothing(s, sec) }
     val sort = sec.sort ?: app.str("sort") ?: "opened"; val flip = sec.sort == null && app.yes("flip")
     val list = remember(all, sec, q, group, sort, flip) {
-        all.filter { b -> (if (sec.group != null) !b.trash && group in sec.group.invoke(b) else sec.filter!!(b)) && (q.isEmpty() || q in b.search) }
+        all.filter { b -> (if (sec.group != null) !b.trash && group in sec.group.invoke(b) else sec.filter!!(b)) && (q.isEmpty() || q.hits(b.search)) }
             .sortedWith(if (sec.id == "series") IN_SERIES else (SORTS[sort] ?: SORTS.getValue("opened")).second.let { if (flip) it.reversed() else it })
     }
     if (list.isEmpty()) return Nothing(s, sec)

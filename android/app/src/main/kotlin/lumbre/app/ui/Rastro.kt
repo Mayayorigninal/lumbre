@@ -94,9 +94,9 @@ class Leido(val day: Long, val items: List<Item>) { val last get() = items[0]; v
 fun historyOf(l: List<Item>, gone: Map<String, Long>, from: Long): List<Leido> = l.filter { !it.trash && it.opened > from && it.opened > (gone[it.id] ?: 0) }.sortedByDescending { it.opened }.groupBy { startOf(it.opened) to (it.manga ?: it.id) }.map { (k, x) -> Leido(k.first, x) }
 @Composable
 fun HistoryView(s: Estado) {
-    val all = s.items ?: return; var turn by remember { mutableIntStateOf(0) }; val q = fold(s.query ?: ""); val by = mangas(s)?.associateBy { it.id } ?: return
+    val all = s.items ?: return; var turn by remember { mutableIntStateOf(0) }; val q = Buscado(s.query ?: ""); val by = mangas(s)?.associateBy { it.id } ?: return
     val list = remember(all, turn) { historyOf(all, (s.db.local("noHist") as? JsonObject).orEmpty().mapValues { (it.value as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull() ?: 0 }, JsonObject(mapOf("t" to (s.db.local("histFrom") ?: j(0)))).long("t")) }
-    val see = remember(list, q) { list.filter { x -> q.isEmpty() || x.items.any { q in it.search } } }; val rows = remember(see) { see.groupBy { it.day }.flatMap { (d, l) -> listOf<Any>(d) + l } }
+    val see = remember(list, q) { list.filter { x -> q.isEmpty() || x.items.any { q.hits(it.search) } } }; val rows = remember(see) { see.groupBy { it.day }.flatMap { (d, l) -> listOf<Any>(d) + l } }
     if (list.isEmpty()) return Empty("history", "Sin historial", "Aquí queda, por días, lo que vas leyendo. Para leer sin que se apunte, usa «Modo incógnito» en el menú.")
     val drop = { x: Leido -> s.task { s.io { s.db.batch { s.db.setLocal("noHist", JsonObject((s.db.local("noHist") as? JsonObject).orEmpty() + x.items.associate { it.id to j(it.opened) })) } }; turn++ }; Unit }
     Quick({ i -> rows.getOrNull(i - 1)?.let { dayName(if (it is Leido) it.day else it as Long).replaceFirstChar { c -> c.uppercase() } } }) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) {

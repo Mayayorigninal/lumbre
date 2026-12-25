@@ -155,10 +155,10 @@ private fun Estado.moveMany(p: EnVarios, l: List<Intento>) = task {
 } }
 @Composable
 fun ManyScreen(s: Estado, p: EnVarios) {
-    val q = fold(s.query ?: ""); if (p.tries.isEmpty() && p.job == null) {
+    val q = Buscado(s.query ?: ""); if (p.tries.isEmpty() && p.job == null) {
         val v by s.db.mangas.collectAsState(); val all by produceState<List<Rec>?>(null, v) { value = s.io { s.db.summaries().filter { s.manga.shown(it) && it.str("source") != HERE }.sortedWith(compareBy(BY_NAME) { it.str("title") ?: "" }) } }
         val l = all ?: return Waiting("Cargando…"); val names = remember(l) { l.groupingBy { it.str("sourceName")?.ifEmpty { null } ?: "Sin nombre" }.eachCount().toList().sortedByDescending { it.second } }
-        val old = s.manga.extNews.oldSources; val see = l.filter { m -> q in fold(m.str("title") ?: "") && when (p.from) { null -> true; "\n" -> m.str("source") in old; else -> (m.str("sourceName")?.ifEmpty { null } ?: "Sin nombre") == p.from } }; val pick = see.filter { p.on[it.id] == true }; val every = see.isNotEmpty() && pick.size == see.size
+        val old = s.manga.extNews.oldSources; val see = l.filter { m -> q.hits(m.str("title") ?: "") && when (p.from) { null -> true; "\n" -> m.str("source") in old; else -> (m.str("sourceName")?.ifEmpty { null } ?: "Sin nombre") == p.from } }; val pick = see.filter { p.on[it.id] == true }; val every = see.isNotEmpty() && pick.size == see.size
         Column(Modifier.fillMaxSize()) {
             Chips { Chip("Todas las fuentes", p.from == null) { p.from = null }; if (l.any { it.str("source") in old }) Chip("Abandonadas", p.from == "\n") { p.from = "\n" }; for ((n, c) in names) Chip("$n ($c)", p.from == n) { p.from = n } }
             LazyColumn(Modifier.weight(1f)) {
@@ -170,7 +170,7 @@ fun ManyScreen(s: Estado, p: EnVarios) {
         return
     }
     val busy = p.job != null; val ready = p.tries.count { it.state !in setOf("wait", "busy") }
-    val see = p.tries.filter { t -> q in fold(t.m.str("title") ?: "") && !(p.hideNone && t.state in setOf("none", "bad")) && !(p.onlyMore && t.found != null && (t.found!!.s.top ?: 0.0) <= (t.s.top ?: 0.0)) }; val go = see.filter { it.on && it.found != null }
+    val see = p.tries.filter { t -> q.hits(t.m.str("title") ?: "") && !(p.hideNone && t.state in setOf("none", "bad")) && !(p.onlyMore && t.found != null && (t.found!!.s.top ?: 0.0) <= (t.s.top ?: 0.0)) }; val go = see.filter { it.on && it.found != null }
     Column(Modifier.fillMaxSize()) {
         Small(p.moving ?: if (busy) "Buscando: $ready de ${p.tries.size}. Puedes salir de aquí: seguirá en segundo plano." else "Marca los que quieras pasar. Vienen marcados los que son el mismo sin duda, en tu idioma y sin perder capítulos.", Modifier.padding(18.dp, 10.dp))
         Chips { Chip("Esconder los que no aparecen", p.hideNone) { p.hideNone = !p.hideNone }; Chip("Solo los que ganan capítulos", p.onlyMore) { p.onlyMore = !p.onlyMore }; if (busy) Chip("Parar") { s.app.tareas.of("fuentes")?.let(s.app.tareas::stop) } else Chip("Elegir otros") { p.tries.clear() } }

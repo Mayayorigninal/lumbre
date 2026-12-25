@@ -97,10 +97,10 @@ private const val NONE = "\n" // «sin categoría»; ningún nombre puede llevar
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListTab(s: Estado) {
-    val all = mangas(s) ?: return; val mg = s.manga; val q = fold(s.query ?: ""); val hidden = s.prefs.of("manga").strs("hidden")
+    val all = mangas(s) ?: return; val mg = s.manga; val q = Buscado(s.query ?: ""); val hidden = s.prefs.of("manga").strs("hidden")
     val names = mg.cats(all).filter { s.app.hiddenOpen || it !in hidden }; val hasCats = names.isNotEmpty() || hidden.isNotEmpty(); val loose = all.count { it.strs("cats").isEmpty() }
     val cat = s.prefs.localStr("mangaCat")?.takeIf { it in names || it == NONE && names.isNotEmpty() && loose > 0 }
-    if (all.isEmpty() && hidden.isEmpty()) return Empty("book", "Tu lista está vacía", "Busca un manga en Fuentes y pulsa «Seguir». Si aún no tienes ninguna fuente, empieza por Extensiones.") { Main("Ir a Extensiones") { s.tab = "extensions" }; Line("Traer mi copia de Mihon o Kotatsu") { s.pickMihon() } }
+    if (all.isEmpty() && hidden.isEmpty()) return Empty("book", "Tu lista está vacía", "Busca un manga en Fuentes y pulsa «Añadir a mi lista». Si aún no tienes ninguna fuente, empieza por Extensiones.") { Main("Ir a Extensiones") { s.tab = "extensions" }; Line("Traer mi copia de Mihon o Kotatsu") { s.pickMihon() } }
     val how = s.prefs.localStr("mangaSort") ?: "title"; val flip = s.prefs.local("mangaFlip"); val look = s.prefs.localStr("mangaView")?.takeIf { it in LOOKS } ?: "comfy"; val marks = Marcas(s.badge("Left"), s.badge("Here"), s.badge("Lang"), s.badge("Play"))
     val want = FILTERS.map { s.prefs.localNum(it.first, 0.0).toInt() }; val turn = mg.here.turn.intValue
     val some = remember(s.items, s.here) { HashMap<String, Cuenta>().apply { for (b in s.items.orEmpty()) if (b.manga != null && !b.trash) getOrPut(b.manga) { Cuenta() }.let { c -> c.opened = maxOf(c.opened, b.opened); if (b.progress > 0 || b.done) c.begun = true } } }
@@ -111,7 +111,7 @@ fun ListTab(s: Estado) {
         all.associate { m -> m.id to if (m.str("source") == HERE) m.long("count").toInt() else own[m.id].orEmpty().mapNotNullTo(HashSet()) { it.chapter }.also { it += mg.here.owned(m) }.size }
     } }
     val opened = if (how == "read") some else null // lo que se lee no debe rehacer los otros órdenes
-    val inCat = remember(all, q, cat, hidden) { all.filter { m -> q in fold(m.str("title") ?: "") && (q.isNotEmpty() || when (cat) { null -> !mg.isHidden(m); NONE -> m.strs("cats").isEmpty(); else -> cat in m.strs("cats") }) } } // las ocultas nunca salen en «Todos»
+    val inCat = remember(all, q, cat, hidden) { all.filter { m -> q.hits("${m.str("title")} ${m.str("author") ?: ""}") && (q.isNotEmpty() || when (cat) { null -> !mg.isHidden(m); NONE -> m.strs("cats").isEmpty(); else -> cat in m.strs("cats") && (cat in hidden || !mg.isHidden(m)) }) } } // las ocultas solo salen en su categoría y al buscar
     val filtering = q.isEmpty() && want.any { it > 0 }; if (filtering && here == null) return
     val begun = { m: Rec -> m.long("left") < m.long("count") || some[m.id]?.begun == true }
     val list = remember(inCat, how, flip, opened, filtering, want, if (filtering) here else null, if (filtering) some else null) {
@@ -127,7 +127,7 @@ fun ListTab(s: Estado) {
             Chip("Avisos") { s.autoSheet() }; Chip("AniList") { s.aniSheet() }; Chip("Copia de Mihon o Kotatsu") { s.pickMihon() }; Chip("Cambiar de fuente") { s.trail += s.many() }; if (!hasCats) Chip("Categorías") { s.catsSheet() } }
         if (hasCats && q.isEmpty()) Chips {
             Chip("Todos (${all.count { !mg.isHidden(it) }})", cat == null) { pick(null) }
-            for (n in names) Chip("$n (${all.count { n in it.strs("cats") }})", cat == n, if (n in hidden) "lock" else null) { pick(n) }
+            for (n in names) Chip("$n (${all.count { n in it.strs("cats") && (n in hidden || !mg.isHidden(it)) }})", cat == n, if (n in hidden) "lock" else null) { pick(n) }
             if (loose > 0 && names.isNotEmpty()) Chip("Sin categoría ($loose)", cat == NONE) { pick(NONE) }
             if (hidden.isNotEmpty()) Chip(if (s.app.hiddenOpen) "Cerrar ocultas" else "Ocultas", icon = "lock") { if (s.app.hiddenOpen) s.closeHidden() else s.task { if (s.unlock()) pick(hidden.first()) } }
             if (hidden.isNotEmpty() && s.app.hiddenOpen) Chip(if (mg.hasPin) "PIN" else "Poner PIN") { s.pinMenu() }

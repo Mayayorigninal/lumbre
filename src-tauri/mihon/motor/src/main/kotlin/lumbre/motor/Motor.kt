@@ -531,8 +531,17 @@ class Motor(private val app: Application, private val apk: String, private val d
         val id = a.getString("source")
         val s = source(id)
         val url = a.getString("url")
-        val known = mangas["$id:$url"] ?: SManga.create().also { it.url = url; it.title = a.optString("title"); memo(a.optString("memo"))?.let { m -> it.memo = m } }
-        val update = s.getMangaUpdate(known, emptyList(), fetchDetails = true, fetchChapters = true)
+        val told = { k: String -> a.optString(k).ifEmpty { null } }
+        // lo que ya se sabe, como lo da Mihon: hay extensiones que cuentan con ello
+        val plain = { SManga.create().also { it.url = url; it.title = a.optString("title"); it.author = told("author"); it.artist = told("artist"); it.description = told("description"); it.genre = ""
+            it.thumbnail_url = told("cover")?.removePrefix("cover $id ")?.takeIf { x -> x.startsWith("http") }; memo(a.optString("memo"))?.let { m -> it.memo = m } } }
+        val known = mangas["$id:$url"] ?: plain(); var whole = true
+        val update = try { s.getMangaUpdate(known, emptyList(), fetchDetails = true, fetchChapters = true) } catch (e: RuntimeException) {
+            // un fallo de la extensión al leer la ficha no tiene por qué dejar sin capítulos. A una web que ha contestado con un error no se le insiste
+            if (e is kotlinx.coroutines.CancellationException || generateSequence<Throwable>(e) { it.cause }.take(6).any { it is java.io.IOException || it.message.orEmpty().contains("HTTP") || it.message.orEmpty().contains("cloudflare", true) }) throw e
+            android.util.Log.w("Lumbre", "La extensión falla con la ficha: solo capítulos", e); whole = false
+            try { s.getMangaUpdate(plain(), emptyList(), fetchDetails = false, fetchChapters = true).also { require(it.chapters().isNotEmpty()) } } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (_: Exception) { throw e }
+        }
         val m = update.manga()
         val list = update.chapters()
         // las fuentes no siempre repiten la dirección y el título en la ficha
@@ -546,6 +555,8 @@ class Motor(private val app: Application, private val apk: String, private val d
             out.put(JSONObject().put("url", c.url).put("name", c.name).put("number", number(c))
                 .put("date", c.date_upload).put("group", c.scanlator).apply { if (c.memo.isNotEmpty()) put("memo", c.memo.toString()) })
         }
+        // sin la ficha no se dice nada de ella: lo que ya se supiera se conserva
+        if (!whole) return JSONObject().put("title", known.title).put("chapters", out)
         return JSONObject().put("title", m.title).put("author", m.author).put("artist", m.artist).put("description", m.description)
             .put("genres", JSONArray(m.genres)).put("status", STATUS[m.status]).put("cover", cover(id, m)).put("chapters", out)
             .apply { if (m.memo.isNotEmpty()) put("memo", m.memo.toString()); others(m)?.let { put("alt", it) } }

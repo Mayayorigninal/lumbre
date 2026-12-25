@@ -82,7 +82,7 @@ fun Estado.restore() = task {
 }
 
 private class Field(val label: String, value: String = "", val secret: Boolean = false) { var v by mutableStateOf(value); val text get() = v.trim() }
-@Composable private fun Input(f: Field) = OutlinedTextField(f.v, { f.v = it }, Modifier.fillMaxWidth(), label = { Text(f.label) }, singleLine = true, visualTransformation = if (f.secret) PasswordVisualTransformation() else VisualTransformation.None)
+@Composable private fun Input(f: Field) = OutlinedTextField(f.v, { f.v = oneLine(it).trimStart() }, Modifier.fillMaxWidth(), label = { Text(f.label) }, singleLine = true, visualTransformation = if (f.secret) PasswordVisualTransformation() else VisualTransformation.None)
 private fun Estado.connectWebdav(koofr: Boolean) {
     val url = Field("Dirección WebDAV", if (koofr) KOOFR else ""); val user = Field(if (koofr) "Correo de tu cuenta de Koofr" else "Usuario"); val pass = Field("Contraseña de aplicación", secret = true); val bad = mutableStateOf<String?>(null); val working = mutableStateOf(false)
     sheet(if (koofr) "Conectar Koofr" else "Conectar WebDAV", actions = { close -> TextButton(close) { Text("Cancelar") }; Main("Conectar", enabled = !working.value) { task {
@@ -140,9 +140,9 @@ fun Estado.moveBooks(kind: Mover, books: List<Item>) = task {
 @Composable
 fun PlacesView(s: Estado) {
     if (!s.nube.ready) return Empty("cloud", "Aún no hay ninguna nube conectada", "Conéctala para pasar libros entre dispositivos y ver dónde está cada uno.") { Main("Conectar una nube") { s.go("sync") } }
-    var tab by remember { mutableStateOf(Place.Here) }; val picked = remember { mutableStateListOf<String>() }; val q = fold(s.query ?: ""); val all = s.items ?: return
+    var tab by remember { mutableStateOf(Place.Here) }; val picked = remember { mutableStateListOf<String>() }; val q = Buscado(s.query ?: ""); val all = s.items ?: return
     val by = remember(all, s.here, s.remote) { all.filter { !it.trash }.groupBy { s.placeOf(it.id) }.mapValues { (k, l) -> if (k == Place.Away) l.filter { it.manga == null } else l } }
-    val list = remember(by, tab, q) { by[tab].orEmpty().filter { q in it.search }.sortedByDescending { it.size } }; val chosen = list.filter { it.id in picked }
+    val list = remember(by, tab, q) { by[tab].orEmpty().filter { q.hits(it.search) }.sortedByDescending { it.size } }; val chosen = list.filter { it.id in picked }
     val free = remember(s.remote) { (s.db.local("space") as? JsonObject)?.takeIf { it.yes("free") }?.long("free") }
     Column(Modifier.fillMaxSize()) {
         PrimaryScrollableTabRow(tab.ordinal, containerColor = pal.card, edgePadding = 0.dp) { for (x in Place.entries) Tab(tab == x, { tab = x; picked.clear() }, text = { Text("${x.short} (${by[x].orEmpty().size})") }) }

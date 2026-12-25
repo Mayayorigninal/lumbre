@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import lumbre.app.datos.BY_NAME
 import lumbre.app.datos.fold
+import lumbre.nucleo.Buscado
 import lumbre.nucleo.Rec
 import lumbre.nucleo.id
 import lumbre.nucleo.j
@@ -96,7 +97,7 @@ fun FilesView(s: Estado, downloads: Boolean) {
     BackHandler(trail.isNotEmpty() && s.query == null) { trail.removeAt(trail.lastIndex) }
     val dir = trail.lastOrNull() ?: if (downloads) roots.firstOrNull { it.downloads }?.dir else null
     if (dir == null) return LazyColumn { items(roots) { r -> Row(Modifier.fillMaxWidth().clickable { trail += r.dir }.background(pal.card).padding(18.dp, 14.dp), Arrangement.spacedBy(16.dp)) { Ico(if (r.downloads) "save" else "folder", tint = pal.mut); Column { Text(r.name, fontWeight = FontWeight.SemiBold); Small(r.dir.path) } }; HorizontalDivider(color = pal.line) } }
-    val v by s.db.version.collectAsState(); val q = fold(s.query ?: "")
+    val v by s.db.version.collectAsState(); val q = Buscado(s.query ?: "")
     s.prefs.version.intValue; val sortKey = if (downloads) "sortDown" else "sortFiles"; val sort = s.prefs.localStr(sortKey) ?: if (downloads) "time" else "name"
     class Entry(val f: File, val dir: Boolean, val size: Long, val time: Long, val book: String?)
     val res by produceState<Result<List<Entry>>?>(null, dir, turn, v, s.app.hiddenOpen) {
@@ -109,7 +110,7 @@ fun FilesView(s: Estado, downloads: Boolean) {
     }
     val r = res ?: return
     r.exceptionOrNull()?.let { return Empty("folder", "No se puede abrir la carpeta", it.message ?: "") }
-    val list = remember(r, q, sort) { r.getOrThrow().filter { q in fold(it.f.name) }.sortedWith(compareByDescending<Entry> { it.dir }.then(byFile(sort, { it.f.name }, { it.time }, { it.size }))) }; val fresh = list.filter { !it.dir && it.book == null }
+    val list = remember(r, q, sort) { r.getOrThrow().filter { q.hits(it.f.name) }.sortedWith(compareByDescending<Entry> { it.dir }.then(byFile(sort, { it.f.name }, { it.time }, { it.size }))) }; val fresh = list.filter { !it.dir && it.book == null }
     fun act(ok: String, f: () -> Unit) = s.task { s.io(f); s.toast(ok); turn++ }
     fun more(e: Entry) = s.menu(e.f.name, listOf(
         if (e.dir) Option("folder", "Abrir") { trail += e.f } else Option("book", "Leer") { if (e.book != null) s.open(e.book) else s.addPaths(listOf(e.f)) { s.open(it.id) } },

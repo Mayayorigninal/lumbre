@@ -65,13 +65,16 @@ open class Prueba : HttpSource(), ConfigurableSource {
     override fun latestUpdatesParse(response: Response) = popularMangaParse(response)
     override fun searchMangaParse(response: Response) = popularMangaParse(response)
 
+    /** Fallos de dentro, como los de una extensión que se ha quedado atrás: «1», al leer la ficha; «2», también los capítulos. */
+    private fun trip(r: Response, all: Boolean) { val x = r.header("X-Nulo"); if (x == "2" || x == "1" && !all) throw NullPointerException("Attempt to invoke virtual method 'java.lang.Class java.lang.Object.getClass()' on a null object reference") }
     override fun mangaDetailsParse(response: Response) = SManga.create().apply {
+        trip(response, false)
         author = "Autora de prueba"
         description = "Sinopsis de prueba."
         genre = "Aventura, Prueba"
         status = SManga.ONGOING
     }
-    override fun chapterListParse(response: Response) = lines(response).map { (at, title) ->
+    override fun chapterListParse(response: Response) = lines(response.also { trip(it, true) }).map { (at, title) ->
         SChapter.create().apply { url = at; name = title; chapter_number = at.substringAfterLast('/').toFloat(); date_upload = 1700000000000 }
     }
     override fun pageListParse(response: Response) = lines(response).mapIndexed { i, (at) -> Page(i, "", baseUrl + at) }

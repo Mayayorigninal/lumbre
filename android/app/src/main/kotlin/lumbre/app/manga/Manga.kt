@@ -185,6 +185,7 @@ class Manga(private val app: Lumbre) {
             listOf("unexpected end of stream", "Connection reset", "ConnectException", "Connection refused", "Broken pipe", "stream was reset").any { t.contains(it, true) } -> "La web ha cortado la conexión. Vuelve a intentarlo."
             t.contains("ENOSPC") || t.contains("No space left") -> NO_ROOM
             t.contains("UnknownHost") -> "No se encuentra la web de esta fuente: puede haber cambiado de dirección."
+            BROKEN.containsMatchIn(t) -> "La extensión no ha entendido lo que ha respondido la web. Puede ser algo pasajero: vuelve a intentarlo. Si sigue igual, busca una versión nueva en Extensiones o prueba otra fuente."
             else -> e.message ?: "$e"
         }
     }
@@ -308,5 +309,7 @@ class Manga(private val app: Lumbre) {
     fun direct(b: Rec, d: String) = db.batch {
         val m = b.str("manga"); if (m == null) app.lib.update(b.id, "dir" to j(d)) else { put(m, "dir" to j(d)); for (x in db.booksOf(m)) app.lib.update(x.id, "dir" to j(d)) }
     }
-    private companion object { val ON = setOf("mangaNotify", "mangaCloud", "mangaAhead", "mangaNames") }
+    private companion object { val ON = setOf("mangaNotify", "mangaCloud", "mangaAhead", "mangaNames")
+        /** Fallos de dentro de una extensión: suelen salir cuando la web ha cambiado o contesta otra cosa. */
+        val BROKEN = Regex("NullPointerException|ClassCastException|IndexOutOfBounds|NoSuchElement|NumberFormatException|UninitializedProperty|SerializationException|JsonDecodingException|MissingFieldException|JSONException|Attempt to (?:invoke|read|get)") }
 }

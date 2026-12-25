@@ -42,7 +42,7 @@ private fun FilterRow(s: Estado, f: Filtro) {
     val names = f.r.strs("values").mapIndexed { i, v -> "$i" to v }
     when (f.type) {
         "header" -> if (f.name.isNotEmpty()) Small(f.name, Modifier.padding(vertical = 6.dp)); "separator" -> HorizontalDivider(color = pal.line)
-        "text" -> OutlinedTextField((f.value as? JsonPrimitive)?.contentOrNull ?: "", { f.value = j(it) }, Modifier.fillMaxWidth(), label = { Text(f.name) }, singleLine = true)
+        "text" -> OutlinedTextField((f.value as? JsonPrimitive)?.contentOrNull ?: "", { f.value = j(oneLine(it).trimStart()) }, Modifier.fillMaxWidth(), label = { Text(f.name) }, singleLine = true)
         "select" -> Select(s, f.name, names, "${f.n}") { f.value = j(it.toInt()) }
         "check" -> Toggle(f.name, f.on) { f.value = j(it) }
         "tri" -> Labeled(f.name) { Segment(listOf(0 to "Igual", 1 to "Incluir", 2 to "Excluir"), f.n) { f.value = j(it) } }
@@ -105,16 +105,20 @@ private suspend fun Estado.askCat(title: String, value: String = ""): String? = 
 private fun Estado.pickMangas(title: String, text: String?, on: (Rec) -> Boolean, set: (Rec, Boolean) -> Unit) = task {
     val all = io { db.summaries().filter(manga::shown).sortedWith(compareBy(BY_NAME) { it.str("title") ?: "" }) }; val mine = mutableStateMapOf<String, Boolean>().apply { all.forEach { put(it.id, on(it)) } }; val q = mutableStateOf("")
     sheet(title) { Column(Modifier.padding(horizontal = 20.dp)) {
-        text?.let { Small(it) }; OutlinedTextField(q.value, { q.value = it }, Modifier.fillMaxWidth(), placeholder = { Text("Buscar en mi lista") }, singleLine = true); val f = fold(q.value)
-        for (m in all) if (f in fold(m.str("title") ?: "")) Row(Modifier.fillMaxWidth().clickable { val v = mine[m.id] != true; mine[m.id] = v; task { io { set(m, v) } } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(m.str("title") ?: "", Modifier.weight(1f)); Checkbox(mine[m.id] == true, null, Modifier.padding(8.dp)) }
+        text?.let { Small(it) }; OutlinedTextField(q.value, { q.value = oneLine(it).trimStart() }, Modifier.fillMaxWidth(), placeholder = { Text("Buscar en mi lista") }, singleLine = true); val f = Buscado(q.value)
+        for (m in all) if (f.hits(m.str("title") ?: "")) Row(Modifier.fillMaxWidth().clickable { val v = mine[m.id] != true; mine[m.id] = v; task { io { set(m, v) } } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(m.str("title") ?: "", Modifier.weight(1f)); Checkbox(mine[m.id] == true, null, Modifier.padding(8.dp)) }
     } }
 }
 private fun Estado.chooseFor(name: String) = pickMangas(name, null, { name in it.strs("cats") }) { m, v -> manga.setCat(m.id, name, v) }
-fun Estado.mangaCats(l: List<Rec>) = sheet("Categorías") { Column {
+fun Estado.mangaCats(l: List<Rec>) = sheet("Categorías") { close -> Column {
     val v by db.mangas.collectAsState(); prefs.version.intValue; val hidden = prefs.of("manga").strs("hidden")
-    val now by produceState<Pair<List<String>, List<String>>?>(null, v, prefs.version.intValue) { value = withContext(Dispatchers.IO) { val ids = l.mapTo(HashSet()) { it.id }; val all = db.summaries(); manga.cats(all).filter { app.hiddenOpen || it !in hidden } to all.filter { it.id in ids }.flatMap { it.strs("cats") } } }
+    val now by produceState<Pair<List<String>, List<Rec>>?>(null, v, prefs.version.intValue) { value = withContext(Dispatchers.IO) { val ids = l.mapTo(HashSet()) { it.id }; val all = db.summaries(); manga.cats(all).filter { app.hiddenOpen || it !in hidden } to all.filter { it.id in ids } } }
     val put = { n: String, on: Boolean -> db.batch { for (m in l) manga.setCat(m.id, n, on) } }
-    Small(if (l.size == 1) l[0].str("title") ?: "" else "${l.size} mangas", Modifier.padding(horizontal = 20.dp)); now?.let { (names, mine) -> for (n in names) Some(n, mine.count { it == n }, l.size) { on -> task { io { put(n, on) } } } }
+    Small(if (l.size == 1) l[0].str("title") ?: "" else "${l.size} mangas", Modifier.padding(horizontal = 20.dp)); now?.let { (names, mine) -> for (n in names) Some(n, mine.count { n in it.strs("cats") }, l.size) { on -> task { io { put(n, on) } } }
+        // con las ocultas cerradas sus categorías no se nombran, pero se puede mandar allí
+        if (!app.hiddenOpen || hidden.isEmpty()) Some("Ocultar: solo se verá en «Ocultas»", mine.count(manga::isHidden), l.size) { on -> val ids = l.map { it.id }
+            if (!on) task { io { db.batch { ids.forEach(manga::unhide) } } } else { close(); picked.clear(); if (!app.hiddenOpen) while ((trail.lastOrNull() as? EnManga)?.first?.let { it.id in ids } == true) trail.removeAt(trail.lastIndex); hideMangas { val off = manga.hide(ids); { db.batch { off.forEach(manga::unhide) } } } }
+        } }
     Line("Nueva categoría", Modifier.padding(horizontal = 20.dp)) { task { val n = askCat("Nueva categoría") ?: return@task; io { manga.order(manga.cats() + n); put(n, true) } } }
 } }
 /** Crear, ordenar, renombrar, ocultar y quitar. */
@@ -170,7 +174,7 @@ private fun Estado.aniConnect(a: JsonObject?) {
     sheet("Conectar AniList", actions = { close -> Main("Conectar") { if (valid()) if (code.value.isBlank()) bad.value = "Pega el código que muestra AniList" else task { try { val n = io { manga.ani.connect(id.value, code.value) }; close(); toast("Conectado como $n"); aniSheet() } catch (e: AniList.Expired) { bad.value = "AniList no reconoce ese código. Cópialo entero." } catch (e: Exception) { bad.value = e.message } } } }) { Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         if (a?.yes("expired") == true) Text("El acceso ha caducado. Autoriza otra vez.")
         Small("1. En AniList, crea una aplicación con la dirección de retorno ${AniList.PIN}"); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("Copiar esa dirección") { copy(AniList.PIN) }; Chip("Crear aplicación") { external(AniList.CLIENTS) } }
-        OutlinedTextField(id.value, { id.value = it }, Modifier.fillMaxWidth(), label = { Text("2. ID de la aplicación (el número)") }, singleLine = true); Line("Abrir AniList y autorizar") { if (valid()) external(AniList.authUrl(id.value.trim())) }
+        OutlinedTextField(id.value, { id.value = oneLine(it).trim() }, Modifier.fillMaxWidth(), label = { Text("2. ID de la aplicación (el número)") }, singleLine = true); Line("Abrir AniList y autorizar") { if (valid()) external(AniList.authUrl(id.value.trim())) }
         OutlinedTextField(code.value, { code.value = it }, Modifier.fillMaxWidth(), label = { Text("3. Código que muestra AniList") }, maxLines = 3); bad.value?.let { Text(it, color = pal.bad) }
         Small("El código da acceso a tu lista durante un año. Se guarda solo en este dispositivo; no lo compartas.")
     } }
@@ -182,7 +186,7 @@ fun Estado.aniLink(m: Rec) {
     val find = { out.value = null; bad.value = null; task { try { out.value = io { manga.ani.search(q.value.trim()) } } catch (e: Exception) { bad.value = e.message } } }
     sheet(if (track != null) "Enlazado con «${track.str("title")}»" else "Enlazar con AniList") { close -> Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(6.dp)) {
         val pick = { x: AniList.Media? -> close(); task { io { manga.ani.link(m.id, x) }; toast(if (x != null) "Enlazado con «${x.title}»" else "Sin enlazar"); if (x != null) manga.aniSync() } }
-        Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(q.value, { q.value = it }, Modifier.weight(1f), singleLine = true); IconBtn("search", "Buscar") { find() } }
+        Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(q.value, { q.value = oneLine(it).trimStart() }, Modifier.weight(1f), singleLine = true); IconBtn("search", "Buscar") { find() } }
         bad.value?.let { Text(it, color = pal.bad) } ?: out.value.let { l -> if (l == null) Text("Buscando…", color = pal.mut) else if (l.isEmpty()) Text("Sin resultados. Prueba con otro título.", color = pal.mut) }
         for (x in out.value.orEmpty()) Row(Modifier.fillMaxWidth().clickable { pick(x) }.padding(vertical = 10.dp)) { Text(x.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Small(listOfNotNull(x.year.takeIf { it > 0 }?.toString(), x.chapters.takeIf { it > 0 }?.let { "$it capítulos" }).joinToString(" · ")) }
         if (track != null) Line("Quitar el enlace") { pick(null) }

@@ -52,9 +52,9 @@ fun Estado.lookup(text: String, book: String? = null, lang: String = "") {
 
 @Composable
 fun WordsView(s: Estado) {
-    val v by s.db.version.collectAsState(); val q = fold(s.query ?: ""); val books = remember(s.items) { s.items.orEmpty().associateBy { it.id } }
+    val v by s.db.version.collectAsState(); val q = Buscado(s.query ?: ""); val books = remember(s.items) { s.items.orEmpty().associateBy { it.id } }
     val all by produceState<List<Rec>?>(null, v) { value = withContext(Dispatchers.IO) { s.db.live("words").sortedByDescending { it.long("created") } } }
-    val list = all?.filter { q in fold("${it.str("word")} ${it.str("def")}") } ?: return
+    val list = all?.filter { q.hits("${it.str("word")} ${it.str("def")}") } ?: return
     if (list.isEmpty()) return Empty("dict", if (q.isEmpty()) "Tu diccionario está vacío" else "Sin resultados", "Selecciona una palabra mientras lees, toca Diccionario y guárdala con la estrella.")
     LazyColumn(contentPadding = bottom()) { items(list, { it.id }) { w ->
         Row(Modifier.fillMaxWidth().background(pal.card).clickable { s.lookup(w.str("word") ?: "", lang = w.str("lang") ?: "") }.padding(18.dp, 10.dp, 4.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {

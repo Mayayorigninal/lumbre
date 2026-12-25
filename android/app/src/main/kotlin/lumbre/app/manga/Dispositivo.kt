@@ -69,7 +69,7 @@ class Dispositivo(private val app: Lumbre, private val web: Fuentes) : Fuentes {
     @Volatile private var pairs: Pairs? = null
     private val proven = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlin.Pair<String, String>>()
     fun pairs(look: Boolean = false): List<Pair> {
-        val l = known(look); if (l.isEmpty()) return emptyList(); val v = app.db.mangas.value
+        val l = known(look); if (l.isEmpty()) return emptyList(); val v = app.db.stamp.get()
         pairs?.takeIf { it.series === l && it.version == v }?.let { return it.list }
         val out = ArrayList<Pair>()
         for (m in app.db.summaries()) {

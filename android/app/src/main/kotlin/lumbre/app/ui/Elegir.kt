@@ -271,9 +271,9 @@ private fun HereActions(s: Estado) {
     Chip("Ocultar", icon = "lock") { s.picked.clear(); s.hideMangas { s.manga.hideSeries(s.manga.here.series().filter { it.url in ids }) } }
 }
 @Composable
-private fun SourceActions(s: Estado, p: EnFuente) = Chip("Seguir", icon = "star") {
+private fun SourceActions(s: Estado, p: EnFuente) = Chip("Añadir a mi lista", icon = "star") {
     val l = p.items.filter { it.str("url") in s.picked.ids }.map { it.with("id" to j(mangaId(it.str("source")!!, it.str("url")!!))) }; s.picked.clear()
     s.task { val new = s.io { l.filter { s.manga.lista.live(it.id) == null }.onEach { s.manga.lista.follow(it) } }; if (new.isEmpty()) s.toast("Ya estaban en tu lista") else { s.manga.refreshAll(new.map { it.id }, "Añadidos a tu lista: ${new.size}"); s.catsAfter(new) } }
 }
 /** Recién añadidos: si hay categorías, se ofrecen. */
-private suspend fun Estado.catsAfter(l: List<Rec>) { if (l.isNotEmpty() && io { manga.cats() }.any { app.hiddenOpen || it !in prefs.of("manga").strs("hidden") }) mangaCats(l) }
+suspend fun Estado.catsAfter(l: List<Rec>) { if (l.isNotEmpty() && io { manga.cats() }.any { app.hiddenOpen || it !in prefs.of("manga").strs("hidden") }) mangaCats(l) }

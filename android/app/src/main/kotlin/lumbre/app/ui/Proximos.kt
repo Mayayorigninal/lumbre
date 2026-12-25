@@ -56,9 +56,9 @@ fun NextTab(s: Estado) {
     if (all.isEmpty()) return Empty("clock", "Nada previsto", "Cuando sigas un manga verás aquí cuándo se espera su próximo capítulo.")
     val every by produceState<List<Espera>?>(null, all, busy) { value = withContext(Dispatchers.IO) { val now = System.currentTimeMillis(); val checks = s.manga.lista.checks(); all.filter(s.manga::asks).map { Espera(it, s.manga.plan(it, now), checks[it.id] ?: 0, now) } } }
     val got = every ?: return Waiting("Calculando fechas…")
-    var cat by rememberSaveable { mutableStateOf<String?>(null) }; val mine = s.prefs.local("nextMine"); val month = s.prefs.localStr("nextView") == "month"; val q = fold(s.query ?: ""); val wide = LocalConfiguration.current.screenWidthDp >= 840
+    var cat by rememberSaveable { mutableStateOf<String?>(null) }; val mine = s.prefs.local("nextMine"); val month = s.prefs.localStr("nextView") == "month"; val q = Buscado(s.query ?: ""); val wide = LocalConfiguration.current.screenWidthDp >= 840
     val hidden = s.prefs.of("manga").strs("hidden"); val cats = remember(all) { s.manga.cats(all) }.filter { s.app.hiddenOpen || it !in hidden }
-    val list = remember(got, q, cat, mine) { got.filter { q in fold(it.title) && (cat == null || cat in it.m.strs("cats")) && !(mine && it.left > 0) } }; val blind = list.filter { it.blind }
+    val list = remember(got, q, cat, mine) { got.filter { q.hits(it.title) && (cat == null || cat in it.m.strs("cats")) && !(mine && it.left > 0) } }; val blind = list.filter { it.blind }
     val bar: @Composable () -> Unit = { Chips {
         if (!wide) { Chip("Agenda", !month) { s.prefs.saveLocal("nextView" to j("agenda")) }; Chip("Calendario", month, "clock") { s.prefs.saveLocal("nextView" to j("month")) } }
         if (blind.isNotEmpty() && busy == null) Chip("Mirar los atrasados (${blind.size})", icon = "sync") { s.manga.refreshAll(blind.map { it.m.id }) }

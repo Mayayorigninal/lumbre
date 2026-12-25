@@ -51,10 +51,10 @@ class Grupo(val name: String, val items: List<Item>) {
     val progress = items.sumOf { if (it.done) 1.0 else it.progress.toDouble() }.toFloat() / items.size
 }
 val GROUP_SORTS = linkedMapOf<String, Pair<String, Comparator<Grupo>>>("name" to ("nombre" to compareBy(BY_NAME) { it.name }), "count" to ("número de libros" to compareByDescending<Grupo> { it.items.size }.thenBy(BY_NAME) { it.name }), "opened" to ("última lectura" to compareByDescending<Grupo> { it.opened }.thenBy(BY_NAME) { it.name }))
-fun groupsOf(l: List<Item>, sec: Sec, q: String, sort: String, flip: Boolean): List<Grupo> {
+fun groupsOf(l: List<Item>, sec: Sec, q: Buscado, sort: String, flip: Boolean): List<Grupo> {
     val by = LinkedHashMap<String, ArrayList<Item>>(); for (b in l) if (!b.trash) for (g in sec.group!!(b)) by.getOrPut(g) { ArrayList() } += b
     val order = (GROUP_SORTS[sort] ?: GROUP_SORTS.getValue("name")).second
-    return by.filterKeys { q in fold(it) }.map { (n, x) -> Grupo(n, x.sortedWith(if (sec.id == "series") IN_SERIES else compareBy(BY_NAME) { it.title })) }.sortedWith(if (flip) order.reversed() else order)
+    return by.filterKeys { q.hits(it) }.map { (n, x) -> Grupo(n, x.sortedWith(if (sec.id == "series") IN_SERIES else compareBy(BY_NAME) { it.title })) }.sortedWith(if (flip) order.reversed() else order)
 }
 
 /** Con qué símbolos se corresponde un nombre, los mejores primero. */
@@ -92,7 +92,7 @@ fun Estado.groupMenu(sec: Sec) { val v = viewOf(sec.id); val o = sortOf(sec.id);
         GROUP_SORTS.map { (id, x) -> Option("sort", "Ordenar por ${x.first}", o == id) { prefs.saveLocal("sort:${sec.id}" to j(id)) } } + Option("undo", "Al revés", flip) { prefs.saveLocal("flip:${sec.id}" to j(!flip)) }) }
 
 @Composable
-fun Groups(s: Estado, sec: Sec, all: List<Item>, q: String, nothing: @Composable () -> Unit) {
+fun Groups(s: Estado, sec: Sec, all: List<Item>, q: Buscado, nothing: @Composable () -> Unit) {
     s.prefs.version.intValue; val view = s.viewOf(sec.id); val sort = s.sortOf(sec.id); val flip = s.prefs.local("flip:${sec.id}"); val marks = marksOf(s)
     val gs = remember(all, sec, q, sort, flip) { groupsOf(all, sec, q, sort, flip) }
     val head: (@Composable () -> Unit)? = if (q.isNotEmpty()) null else when (sec.id) { "series" -> { { SeriesCard(s) } }; "authors" -> { { AuthorsCard(s) } }; else -> null }
@@ -154,7 +154,7 @@ fun Estado.markSheet(kind: String, name: String) { val s = this; val round = kin
             if (!photo && (round || icon != null)) item("color", all) { Column(Modifier.padding(top = 8.dp)) { Small("Color de fondo", Modifier.padding(bottom = 4.dp)); @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (c in TONE_HEX) Box(Modifier.size(38.dp).clip(CircleShape).background(if (c == m?.str("color")) pal.fg else Color.Transparent).padding(3.dp).clip(CircleShape).background(pal.card).padding(2.dp).clip(CircleShape).background(color(c)).clickable(role = Role.RadioButton) { s.mark { setMark(db, kind, name, icon, c) } }.semantics { contentDescription = "Color ${TONE_HEX.indexOf(c) + 1}"; selected = c == m?.str("color") }) } } }
             if (!round) {
-                item("buscar", all) { OutlinedTextField(find, { find = it }, Modifier.fillMaxWidth().padding(top = 6.dp), label = { Text("Buscar un símbolo") }, singleLine = true) }
+                item("buscar", all) { OutlinedTextField(find, { find = oneLine(it).trimStart() }, Modifier.fillMaxWidth().padding(top = 6.dp), label = { Text("Buscar un símbolo") }, singleLine = true) }
                 if (q.isEmpty() && first.isNotEmpty()) { item("sugeridos", all) { Head("Van con «$name»") }; items(first, { "0$it" }) { id -> Pick(id, id == icon) { pickIcon(id) } } }
                 for ((t, l) in list) { item(t, all) { Head(t) }; items(l, { it.key }) { (id, _) -> Pick(id, id == icon) { pickIcon(id) } } }
                 if (list.isEmpty()) item("nada", all) { Text("Ningún símbolo se llama así.", Modifier.padding(vertical = 16.dp), pal.mut) }
@@ -196,7 +196,7 @@ fun Estado.renameSheet(kind: String, name: String) = task {
 
 /** Autores que parecen el mismo, con todas sus formas juntas y la mejor escrita primero. */
 fun twins(l: List<Item>, not: Set<String>): List<List<Grupo>> {
-    val gs = groupsOf(l, SECTIONS.filterNotNull().first { it.id == "authors" }, "", "count", false).filter { it.name != NOBODY }.associateBy { it.name }
+    val gs = groupsOf(l, SECTIONS.filterNotNull().first { it.id == "authors" }, Buscado(""), "count", false).filter { it.name != NOBODY }.associateBy { it.name }
     return circles(gs.values.map { g -> Firma(g.name, g.items.map { it.title }) }, not).map { c -> c.map { gs.getValue(it.name) } }
 }
 /** Todos pasan a llamarse `to`. Devuelve cómo deshacerlo. */

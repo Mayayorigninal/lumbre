@@ -26,8 +26,13 @@ class BaseTest {
         db.put("books", book("a", "opened" to j(5), "progress" to j(0.2), "todo" to j(true), "cols" to j(listOf("Una", "Dos")))); db.put("books", book("b", "fav" to j(true), "title" to j("100 % ñandú")))
         db.put("books", book("c", "manga" to j("m"))); db.put("books", book("d", "trash" to j(true)))
         assertEquals(listOf("b", "a"), ids("all")); assertEquals(listOf("a"), ids("now")); assertEquals(listOf("a"), ids("todo")); assertEquals(listOf("b"), ids("fav")); assertEquals(listOf("d"), ids("trash"))
-        assertEquals(listOf("Una", "Dos"), db.items().first { it.id == "a" }.cols); assertTrue("nandu" in db.items().first { it.id == "b" }.search)
+        assertEquals(listOf("Una", "Dos"), db.items().first { it.id == "a" }.cols); assertTrue(Buscado("nandu").hits(db.items().first { it.id == "b" }.search))
         db.tombstone("books", "a"); assertEquals(listOf("b"), ids("all")); assertTrue(db.get("books", "a")!!.deleted); assertEquals(3, db.live("books").size)
+    }
+    @Test fun `un cambio se cuenta cuando ya esta guardado`() {
+        val was = db.mangas.value; val stamp = db.stamp.get()
+        db.batch { db.put("mangas", JsonObject(mapOf("id" to j("m"), "title" to j("Uno")))); db.batch { db.put("books", book("a")) }; assertEquals(was, db.mangas.value); assertNotEquals(stamp, db.stamp.get()) }
+        assertEquals(was + 1, db.mangas.value); val v = db.version.value; runCatching { db.batch { db.put("books", book("b")); error("no") } }; assertNull(db.get("books", "b")); db.put("books", book("c")); assertTrue(db.version.value > v + 1)
     }
     @Test fun `el 2 va antes que el 10`() = assertEquals(listOf("Ánimo", "Capítulo 2", "capítulo 10"), listOf("capítulo 10", "Ánimo", "Capítulo 2").sortedWith(BY_NAME))
     @Test fun `mover una carpeta mueve lo que apuntaba dentro`() {
@@ -123,7 +128,7 @@ class BaseTest {
         val b = Base(c, "vieja.db", root); assertEquals(0L, b.summaries().single().long("left")); b.renew(); assertEquals(2L, b.summaries().single().long("left")); b.addTime("x", null, 5, 1); assertEquals(1, b.times().size); b.close()
     }
     /** Todo lo que enseñan las secciones, los grupos y el buscador con lo que recibe la pantalla. */
-    private fun everything(l: List<Item>) = SECTIONS.filterNotNull().flatMap { s -> s.filter?.let(l::filter)?.map { it.title } ?: s.group?.let { g -> l.flatMap(g) }.orEmpty() } + l.map { it.search }
+    private fun everything(l: List<Item>) = SECTIONS.filterNotNull().flatMap { s -> s.filter?.let(l::filter)?.map { it.title } ?: s.group?.let { g -> l.flatMap(g) }.orEmpty() } + l.map { "${it.search}" }
     @Config(sdk = [28], application = Lumbre::class) @Test fun `lo oculto no asoma en ninguna seccion`() {
         val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val mg = app.manga; val dir = Files.createTempDirectory("ajeno").toFile()
         val see = { val l = db.items(); val off = mg.hiddenOf(l); everything(if (app.hiddenOpen) l else l.filter { it.id !in off }).filter { "secret" in it.lowercase() } }
@@ -192,9 +197,9 @@ class BaseTest {
     }
     @Test fun `las series y colecciones se ordenan`() {
         val l = { p: List<Triple<String, String, Long>> -> for ((id, s, t) in p) db.put("books", book(id, "series" to j(s), "seriesPos" to j(id.drop(1)), "opened" to j(t), "done" to j(t == 9L))); db.items() }(listOf(Triple("a10", "Beta", 1L), Triple("a2", "Beta", 2L), Triple("b1", "alfa", 9L), Triple("c1", "Gama 10", 0L), Triple("c2", "Gama 2", 0L)))
-        val sec = SECTIONS.first { it?.id == "series" }!!; val by = { how: String, flip: Boolean -> lumbre.app.ui.groupsOf(l, sec, "", how, flip).map { it.name } }
+        val sec = SECTIONS.first { it?.id == "series" }!!; val by = { how: String, flip: Boolean -> lumbre.app.ui.groupsOf(l, sec, Buscado(""), how, flip).map { it.name } }
         assertEquals(listOf("alfa", "Beta", "Gama 2", "Gama 10"), by("name", false)); assertEquals("Gama 10", by("name", true)[0]); assertEquals("Beta", by("count", false)[0]); assertEquals(listOf("alfa", "Beta"), by("opened", false).take(2)); assertEquals(by("name", false), by("raro", false))
-        val g = lumbre.app.ui.groupsOf(l, sec, "be", "name", false).single(); assertEquals(listOf("a2", "a10"), g.ids); assertEquals(0, g.read)
+        val g = lumbre.app.ui.groupsOf(l, sec, Buscado("be"), "name", false).single(); assertEquals(listOf("a2", "a10"), g.ids); assertEquals(0, g.read)
     }
     @Config(sdk = [28], application = Lumbre::class) @Test fun `cambiar el nombre junta, lleva su simbolo y se deshace`() {
         val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val f = { id: String, k: String -> db.get("books", id)!!.let { if (k == "cols") it.strs(k).toString() else it.str(k) } }

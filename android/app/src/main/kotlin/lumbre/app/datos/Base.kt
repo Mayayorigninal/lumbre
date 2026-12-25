@@ -88,10 +88,12 @@ class Base(context: Context, name: String? = "lumbre.db", private val root: File
     override fun dirty() = local("dirty") != null
     override fun clean() = setLocal("dirty", null)
     override fun <T> batch(f: () -> T): T {
-        val w = writableDatabase
-        w.beginTransaction()
-        try { return f().also { w.setTransactionSuccessful() } } finally { w.endTransaction() }
+        val w = writableDatabase; val outer = waiting.get() == null; if (outer) waiting.set(LinkedHashSet())
+        try { w.beginTransaction(); try { return f().also { w.setTransactionSuccessful() } } finally { w.endTransaction() } }
+        finally { if (outer) { val l = waiting.get().orEmpty(); waiting.remove(); l.forEach(::tell) } }
     }
+    /** Lo cambiado en la operación que hace este hilo. Hasta que se guarda, los demás hilos leen lo de antes: avisar a medias dejaba en pantalla lo viejo. */
+    private val waiting = ThreadLocal<LinkedHashSet<String>?>()
 
     override fun local(key: String): JsonElement? = query("SELECT v FROM local WHERE k = ?", key) { it.getString(0) }.firstOrNull()?.let(JSON::parseToJsonElement)
     override fun setLocal(key: String, v: JsonElement?) {
@@ -151,7 +153,10 @@ class Base(context: Context, name: String? = "lumbre.db", private val root: File
 
     /** Sube con cada cambio, para repintar. */
     val version = MutableStateFlow(0)
-    fun changed(table: String) { version.update { it + 1 }; if (table == "annotations") notes.update { it + 1 }; if (table == "mangas") mangas.update { it + 1 } }
+    fun changed(table: String) { if (table == "mangas") stamp.incrementAndGet(); val l = waiting.get(); if (l != null) l += table else tell(table) }
+    private fun tell(table: String) { if (table == "mangas") stamp.incrementAndGet(); version.update { it + 1 }; if (table == "annotations") notes.update { it + 1 }; if (table == "mangas") mangas.update { it + 1 } }
+    /** Para lo que se recuerda de los mangas: cambia también a mitad de una operación, y otra vez al guardarse. */
+    val stamp = java.util.concurrent.atomic.AtomicInteger()
     val mangas = MutableStateFlow(0)
     /** Solo las citas: el lector guarda la posición a cada rato y no debe releerlas por eso. */
     val notes = MutableStateFlow(0)
@@ -174,7 +179,7 @@ data class Item(val id: String, val title: String, val author: String, val serie
     val fav get() = on(0); val todo get() = on(1); val done get() = on(2); val trash get() = on(3); val priv get() = on(4); val kid get() = on(5); val cloud get() = on(6)
     /** Un papel y no un libro (nucleo/Fichas.kt). */ val doc get() = on(7)
     /** Capítulo que se lee de su web, sin archivo. */ val online get() = on(8)
-    val search by lazy(LazyThreadSafetyMode.NONE) { fold("$title $author $series $name") }
+    val search by lazy(LazyThreadSafetyMode.NONE) { Pajar("$title $author $series $name") }
 }
 private val MARKS = Regex("\\p{M}+")
 /** Para buscar sin acentos ni mayúsculas. */
