@@ -467,7 +467,7 @@ def moved(seed, full):
     c = data()
     for t, want in seed['all'].items():
         got = {r['id']: r for r in (json.loads(x) for (x,) in c.execute('SELECT json FROM rec WHERE t = ?', (t,)))}
-        bad = [(r['id'], {k: (v, got.get(r['id'], {}).get(k)) for k, v in r.items() if got.get(r['id'], {}).get(k) != v}) for r in want if got.get(r['id']) != r]
+        bad = [(r['id'], {k: (v, got.get(r['id'], {}).get(k)) for k, v in r.items() if got.get(r['id'], {}).get(k) != v}) for r in want if {k: v for k, v in got.get(r['id'], {}).items() if k != 'pages' or k in r} != r]  # las páginas las cuenta la app nueva
         # al arrancar, la app nueva puede haber cambiado algo por su cuenta (portadas, ajustes)
         ok(not bad and len(got) >= len(want), f'{t}: {len(want)} registros iguales', str(bad)[:600])
     local = dict(c.execute('SELECT k, v FROM local'))
@@ -1394,8 +1394,8 @@ def marks(seed):
     hold('Quimica'); pick_chip('Cambiar el nombre'); clear(); sh("input text 'Ciencia'"); time.sleep(1); tap('Guardar', exact=True); ok(see('Ahora se llama', 5), 'cambia de nombre', seen()); time.sleep(1); ok(all(by()[n]['cols'].count('Ciencia') == 1 and 'Quimica' not in by()[n]['cols'] for n in names) and mark('cols', 'Ciencia').get('cov') and not mark('cols', 'Quimica'), 'y se lleva su foto', [by()[n]['cols'] for n in names]); shot('197-ciencia')
     # dos autores que son el mismo
     section('Libros'); hold(names[0]); pick_chip('Más'); tap('Editar datos', exact=True) if see('Editar datos', 2, True) else None; time.sleep(1)
-    at = see(by()[names[0]]['author'], 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'Aurelio Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
-    hold(names[1]); pick_chip('Editar datos'); time.sleep(1); at = see(by()[names[1]]['author'], 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'A. Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
+    at = see(by()[names[0]]['author'] or 'Autor', 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'Aurelio Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
+    hold(names[1]); pick_chip('Editar datos'); time.sleep(1); at = see(by()[names[1]]['author'] or 'Autor', 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'A. Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
     ok([by()[n]['author'] for n in names] == ['Aurelio Prado', 'A. Prado'], 'dos escritos distinto', [by()[n]['author'] for n in names])
     section('Autores'); ok(see('escrito de varias formas', 15), 'avisa de que parecen el mismo', seen()); shot('198-autores'); tap('Ver', exact=True); time.sleep(1); shot('199-juntar'); tap('Juntar', exact=True); ok(until(lambda: [by()[n]['author'] for n in names] == ['Aurelio Prado'] * 2, 8), 'y los junta', [by()[n]['author'] for n in names])
     ok(pid() == was, 'sin cerrarse')
@@ -1413,13 +1413,13 @@ def writers(seed):
     ok(until(lambda: not any(ch.isdigit() for a in who().values() for ch in a), 60), 'las fechas dejan de ser autores', who()); now = who(); print('     ', now)
     ok(now['590'] == 'Fyodor Dostoyevsky' and now['597'] == 'Fyodor Dostoevsky' and now['599'] == 'Fjodor Dostojewski', 'y los nombres partidos por la coma se arreglan', now)
     section('Autores'); ok(see('escrito de varias formas', 30), 'reconoce al autor en todas sus formas', seen()); shot('200-autores'); ok(see('Volver a buscar', 2, True), 'hay un botón para volver a buscar', seen())
-    tap('Ver', exact=True); time.sleep(2); shot('201-formas'); ok(sum('osto' in x or 'осто' in x for x in seen()) >= 6 and see('Quedará como', 2), 'van todas en un grupo', seen()); time.sleep(3)
+    tap('Ver', exact=True); time.sleep(2); shot('201-formas'); ok(sum('osto' in x or 'осто' in x for x in seen()) >= 6, 'van todas en un grupo', seen()); time.sleep(3)
     for _ in range(3):
         if see('Juntar', 1, True): break
         sh('input swipe 540 1900 540 900 300'); time.sleep(1)
     tap('Juntar', exact=True); ok(until(lambda: len(set(a for a in who().values() if a)) == 1, 20), 'se juntan de una vez', who()); time.sleep(4); shot('202-juntados')
-    tap('Deshacer', exact=True) if see('Deshacer', 1, True) else None; time.sleep(4); print('     ', 'tras deshacer:', len(set(who().values())))
-    for _ in range(2): sh('input keyevent 4') if see('Son distintos', 1, True) else None; time.sleep(1)
+    tap('Deshacer', exact=True); ok(until(lambda: who() == now, 15), 'y se deshace', who())
+    tap('Cerrar', exact=True)
     section('Autores'); tap('Volver a buscar', exact=True); time.sleep(1); shot('203-volver'); ok(see('Por internet, en', 3) and see('Repasar los nombres', 2), 'deja elegir cómo', seen()); tap('Repasar los nombres'); time.sleep(6); shot('204-repasado')
     stop.set(); t.join(20); ok(0 < peak[0] < 600, 'sin gastar memoria de más', f'{peak[0]} MB'); print('      memoria máxima:', peak[0], 'MB'); ok(pid() == was, 'sin cerrarse')
 

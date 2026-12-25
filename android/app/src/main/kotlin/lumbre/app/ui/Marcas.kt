@@ -212,17 +212,18 @@ fun Estado.checkNames() = task {
 }
 @Composable
 fun TwinsCard(s: Estado) {
-    val all = s.items ?: return; val v = s.prefs.version.intValue; var found by remember { mutableStateOf(emptyList<List<Grupo>>()) }
+    val all = s.items ?: return; val v = s.prefs.version.intValue; var found by remember { mutableStateOf(emptyList<List<Grupo>>()) }; var last by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) } // el aviso de abajo quedaría tapado por la hoja
     LaunchedEffect(all, v) { found = s.calm { twins(all, s.notSame()) } }; if (found.isEmpty()) return
     Surface(color = pal.card, shape = MaterialTheme.shapes.medium) { Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(if (found.size == 1) "Un autor está escrito de varias formas" else "${found.size} autores están escritos de varias formas", fontWeight = FontWeight.SemiBold); Small("Nada se junta sin que lo digas.") }
-        Main("Ver") { s.sheet("¿Son la misma persona?", lazy = true) {
-            if (found.isEmpty()) Text("No queda ninguno por revisar.", Modifier.padding(20.dp), pal.mut) else LazyColumn(contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 24.dp)) { items(found, { c -> c.map { it.name }.sorted().joinToString("|") }) { c -> Circle(s, c) { found = found - setOf(c) } } }
-        } }
+        Main("Ver") { last = null; s.sheet("¿Son la misma persona?", lazy = true) { Column {
+            last?.let { (to, back) -> Row(Modifier.fillMaxWidth().padding(20.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) { Small("Juntados en «$to»", Modifier.weight(1f)); TextButton({ last = null; s.task { s.io { back() }; s.prefs.forget() } }) { Text("Deshacer") } } }
+            if (found.isEmpty()) Text("No queda ninguno por revisar.", Modifier.padding(20.dp), pal.mut) else LazyColumn(contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 24.dp)) { items(found, { c -> c.map { it.name }.sorted().joinToString("|") }) { c -> Circle(s, c, { last = it }) { found = found - setOf(c) } } }
+        } } }
     } }
 }
 @Composable
-private fun Circle(s: Estado, c: List<Grupo>, done: () -> Unit) {
+private fun Circle(s: Estado, c: List<Grupo>, joined: (Pair<String, () -> Unit>) -> Unit, done: () -> Unit) {
     val off = remember { mutableStateMapOf<String, Unit>() }; var name by remember { mutableStateOf(c[0].name) }; val on = c.filter { it.name !in off }
     Column(Modifier.padding(vertical = 10.dp), Arrangement.spacedBy(4.dp)) {
         for (g in c) Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(pal.bg).clickable { if (g.name in off) off.remove(g.name) else off[g.name] = Unit }.padding(12.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -230,7 +231,7 @@ private fun Circle(s: Estado, c: List<Grupo>, done: () -> Unit) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) { Small("Quedará como «$name»", Modifier.weight(1f)); TextButton({ s.menu("Cómo se llamará", c.map { g -> Option("user", g.name, g.name == name) { name = g.name } } + Option("edit", "Escribir otro nombre") { s.task { s.prompt("Cómo se llamará", name, label = "Autor") { if (it.isEmpty()) "Escribe un nombre" else null }?.let { name = it } } }) }) { Text("Cambiar") } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Main("Juntar", enabled = on.size > 1) { done(); val l = on.map { it.name }; s.task { val back = s.io { joinAuthors(s.app, l, name) }; s.prefs.forget(); s.undo("Juntados en «$name»") { back(); s.scope.run { s.prefs.forget() } } } }
+            Main("Juntar", enabled = on.size > 1) { done(); val l = on.map { it.name }; s.task { val back = s.io { joinAuthors(s.app, l, name) }; s.prefs.forget(); joined(name to back) } }
             TextButton({ done(); s.task { s.io { s.db.setLocal("noSame", j(s.notSame() + c.flatMapIndexed { i, a -> c.drop(i + 1).map { pairOf(a.name, it.name) } })) } } }) { Text("Son distintos") }
         }
         HorizontalDivider(Modifier.padding(top = 10.dp), color = pal.line)
