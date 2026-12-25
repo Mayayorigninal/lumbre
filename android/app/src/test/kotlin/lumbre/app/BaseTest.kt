@@ -147,6 +147,17 @@ class BaseTest {
         mg.hide(listOf("6:/t")); assertEquals(emptyList<String>(), see()); mg.unhide("6:/t"); assertTrue(see().isNotEmpty()); mg.unfollow(mg.lista.live("6:/t")!!); assertEquals(false, db.items().single().priv)
         db.tombstone("books", "t"); for (c in mg.cats()) mg.hideCat(c, false)
     }
+    @Config(sdk = [28], application = Lumbre::class) @Test fun `en Formatos solo falta lo oculto`() {
+        val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val mg = app.manga; mg.lock()
+        for (n in listOf("1", "2")) { db.put("mangas", JsonObject(mapOf("id" to j("7:/$n"), "source" to j("7"), "url" to j("/$n"), "title" to j("Manga $n")))); db.put("books", book("f$n", "manga" to j("7:/$n"), "format" to j("cbz"), "folder" to j("Mangas"))) }
+        db.put("books", book("fd", "kind" to j("doc"), "format" to j("pdf")))
+        val see = { sec: String -> val l = db.items(); val off = mg.hiddenOf(l); val g = SECTIONS.filterNotNull().first { it.id == sec }.group!!; l.filter { it.id !in off }.flatMap { b -> g(b).map { it to b.id } }.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() } }
+        try {
+            assertEquals(mapOf("CBZ" to setOf("f1", "f2"), "PDF" to setOf("fd")), see("formats")); assertEquals(setOf("f1", "f2"), see("folders")["Mangas"])
+            mg.hide(listOf("7:/1")); assertEquals(setOf("f2"), see("formats")["CBZ"]); assertEquals(setOf("f2"), see("folders")["Mangas"])
+            mg.hide(listOf("7:/2")); assertEquals(setOf("PDF"), see("formats").keys); mg.unhide("7:/1"); assertEquals(setOf("f1"), see("formats")["CBZ"])
+        } finally { for (b in db.items()) db.tombstone("books", b.id); for (n in listOf("1", "2")) db.tombstone("mangas", "7:/$n"); for (c in mg.cats()) mg.hideCat(c, false) }
+    }
     @Config(sdk = [28], application = Lumbre::class) @Test fun `la busqueda de datos guarda lo que encuentra y se retoma`() {
         val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val asked = ArrayList<String>(); val fail = java.util.concurrent.atomic.AtomicBoolean()
         val web = java.net.ServerSocket(0, 9, java.net.InetAddress.getByName("127.0.0.1"))

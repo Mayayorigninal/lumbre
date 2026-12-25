@@ -60,7 +60,7 @@ val SECTIONS: List<Sec?> = listOf(
     Sec("fav", "star", "Favoritos", filter = { !it.trash && it.fav }), Sec("todo", "clock", "Por leer", filter = { !it.trash && it.todo }), Sec("done", "check", "Leídos", filter = { !it.trash && it.done }),
     null,
     Sec("authors", "user", "Autores", group = { b -> if (b.manga != null || b.doc) emptyList() else if (b.author.isEmpty()) listOf("Autor desconocido") else b.author.split(", ") }), Sec("series", "list", "Series", group = { b -> if (b.manga != null) emptyList() else listOf(b.series).filter(String::isNotEmpty) }),
-    Sec("cols", "layers", "Colecciones", group = { it.cols }), Sec("formats", "file", "Formatos", group = { b -> if (b.manga != null || b.doc) emptyList() else listOf(b.format.uppercase()) }), Sec("folders", "folder", "Carpetas", group = { b -> if (b.manga != null || b.doc) emptyList() else listOf(b.folder).filter(String::isNotEmpty) }),
+    Sec("cols", "layers", "Colecciones", group = { it.cols }), Sec("formats", "file", "Formatos", group = { listOf(it.format.uppercase()) }), Sec("folders", "folder", "Carpetas", group = { listOf(it.folder).filter(String::isNotEmpty) }),
     null,
     Sec("manga", "grid", "Manga") { MangaView(it) },
     null,

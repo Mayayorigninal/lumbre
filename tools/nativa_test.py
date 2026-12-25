@@ -1298,6 +1298,7 @@ def veiled(seed):
         out = {}
         for name in ('Leyendo ahora', 'Libros', 'Historial', 'Favoritos', 'Autores', 'Series', 'Formatos', 'Carpetas', 'Descargas', 'Almacenamiento', 'Estadísticas', 'Citas y notas', 'Mi diccionario', 'Manga'):
             section(name); time.sleep(1.5); l = [t for t, *_ in screen()]
+            if name == 'Formatos': tap('CBZ', exact=True); time.sleep(1); l += [t for t, *_ in screen()]  # dentro del formato, los no ocultos
             if name == 'Autores':  # lo de prueba queda al final
                 for _ in range(6): sh('input swipe 500 1900 500 400 80')
                 time.sleep(1); l += [t for t, *_ in screen()]
@@ -1309,7 +1310,7 @@ def veiled(seed):
             if see('Menú', 1, True): break
             back()
         return out
-    was = walk(); print('     antes:', was); ok({'Leyendo ahora', 'Libros', 'Historial', 'Autores', 'Descargas', 'buscador', 'Manga'} <= set(was), 'antes de ocultar se ven', was)
+    was = walk(); print('     antes:', was); ok({'Leyendo ahora', 'Libros', 'Historial', 'Autores', 'Formatos', 'Descargas', 'buscador', 'Manga'} <= set(was), 'antes de ocultar se ven', was)
     # el libro, marcándolo; el documento, desde su menú; el manga, en su lista
     section('Leyendo ahora'); hold('Zafiro azul'); pick_chip('Ocultar'); ok(see('Proteger lo oculto', 5), 'también ofrece el PIN', seen()); tap('Ahora no', exact=True); ok(see('Deshacer', 5) and not see('Zafiro azul', 1, True), 'el libro deja de verse', seen()); shot('170-oculto')
     tap('Deshacer', exact=True); ok(see('Zafiro azul', 5, True), 'y se puede deshacer', seen()); hold('Zafiro azul'); pick_chip('Ocultar'); time.sleep(11)
