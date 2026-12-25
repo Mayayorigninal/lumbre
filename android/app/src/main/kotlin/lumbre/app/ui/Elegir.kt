@@ -48,7 +48,9 @@ import lumbre.nucleo.*
 class Eleccion {
     private val on = mutableStateMapOf<String, Unit>()
     /** Lo que se ve ahora, en orden; cada fila o carátula puede valer por varios (una serie, por todos sus libros). */
-    var all: List<List<String>> = emptyList()
+    var all: List<List<String>> = emptyList(); set(v) { field = v; groups = emptyList() }
+    /** Si cada uno es una serie, colección o autor, cómo se llama. */
+    var groups: List<String> = emptyList()
     private var last: List<String>? = null
     val ids: Set<String> get() = on.keys
     val none get() = on.isEmpty()
@@ -95,7 +97,7 @@ fun PickBar(s: Estado, sec: Sec) {
             TextButton({ s.picked.every() }) { Text(if (s.picked.has(s.picked.all.flatten())) "Ninguno" else "Todos") }
         }
         val top = s.trail.lastOrNull()
-        Chips { when { sec.view == null -> BookActions(s, sec.id == "trash"); top is EnFuente -> SourceActions(s, top); top == null && s.tab == "list" -> MangaActions(s); top == null && s.tab == "here" -> HereActions(s); top == null && s.tab == "news" -> NewsActions(s) } }
+        Chips { when { sec.view == null -> BookActions(s, sec); top is EnFuente -> SourceActions(s, top); top == null && s.tab == "list" -> MangaActions(s); top == null && s.tab == "here" -> HereActions(s); top == null && s.tab == "news" -> NewsActions(s) } }
     }
 }
 
@@ -105,13 +107,14 @@ fun Estado.undo(text: String, back: () -> Unit) { scope.launch { snack.currentSn
 // ---- Libros ----
 
 @Composable
-private fun BookActions(s: Estado, trash: Boolean) {
+private fun BookActions(s: Estado, sec: Sec) {
     val l = s.items.orEmpty().filter { it.id in s.picked.ids }; val done = { s.picked.clear() }; val n = few(l.size, "libro", "libros"); if (l.isEmpty()) return
-    if (trash) {
+    if (sec.id == "trash") {
         Chip("Restaurar", icon = "undo") { done(); s.task { s.setAll(l, "trash", false); s.toast("Restaurados: ${l.size}") } }
         Chip("Eliminar definitivamente", icon = "trash") { s.task { if (s.confirm("Eliminar definitivamente", "Se borrarán $n con sus citas y notas en todos tus dispositivos sincronizados. No se puede deshacer.", "Eliminar", true)) { done(); s.io { for (b in l) s.lib.destroy(b.id) }; l.forEach { forgetCover(it.id) } } } }
         return
     }
+    GroupActions(s, sec)
     val own = l.filter { it.manga == null } // los capítulos de un manga toman sus datos del manga
     if (l.size == 1) Chip("Más", icon = "more") { done(); s.bookMenu(l[0]) }
     if (own.isNotEmpty()) {

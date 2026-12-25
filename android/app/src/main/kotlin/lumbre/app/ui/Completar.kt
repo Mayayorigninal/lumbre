@@ -74,7 +74,7 @@ private fun Estado.seriesSheet(l: List<Proposal>, done: () -> Unit) {
 @Composable
 fun AuthorsCard(s: Estado) {
     val none = remember(s.items) { s.items.orEmpty().filter { it.manga == null && !it.trash && !it.doc && !it.priv && it.author.isEmpty() } }
-    Column(Modifier.padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) { FoundCard(s); if (none.isNotEmpty()) Row { Chip("Buscar los autores que faltan (${none.size})", icon = "search") { s.complete(none, "autores") } } }
+    Column(Modifier.padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) { FoundCard(s); TwinsCard(s); if (none.isNotEmpty()) Row { Chip("Buscar los autores que faltan (${none.size})", icon = "search") { s.complete(none, "autores") } } }
 }
 /** Un dato que se podría cambiar. `title`: el del libro, para enseñarlo sin volver a leerlo. */
 class Cambio(val book: String, val title: String, val key: String, val name: String, val was: String, val now: String, val more: Map<String, JsonElement> = emptyMap(), val cover: Long = 0) {

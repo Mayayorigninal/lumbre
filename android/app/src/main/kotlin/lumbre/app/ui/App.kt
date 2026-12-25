@@ -164,7 +164,8 @@ private fun TopBar(s: Estado, sec: Sec, menu: () -> Unit) = CompositionLocalProv
             Text(s.trail.lastOrNull()?.title ?: s.group ?: sec.name, Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sec.view == null || sec.id in setOf("quotes", "words", "files", "downloads", "places", "history") || sec.id == "manga" && s.trail.isEmpty()) IconBtn("search", "Buscar") { s.query = "" }
             if (sec.id == "manga" && s.trail.isEmpty() && s.tab == "list") IconBtn("sort", "Ver, filtrar y ordenar") { s.listSheet() }
-            if (sec.view == null) IconBtn("sort", "Ver y ordenar") { s.viewMenu() }
+            s.group?.let { g -> if (sec.id in MARKED && g != NOBODY) IconBtn("palette", if (sec.id == "authors") "Foto o color" else "Símbolo o foto") { s.markSheet(sec.id, g) } }
+            if (sec.view == null) IconBtn("sort", "Ver y ordenar") { if (sec.group != null && s.group == null) s.groupMenu(sec) else s.viewMenu() }
         }
     }
 }
@@ -188,17 +189,7 @@ private val EMPTY = mapOf("hidden" to ("Nada oculto" to "Oculta un libro o un do
 private fun Books(s: Estado, sec: Sec) {
     if (sec.id == "hidden" && !s.app.hiddenOpen) return Empty("lock", "Libros y documentos ocultos", if (s.manga.hasPin) "Hace falta tu PIN para verlos." else "No tienen PIN: quien coja este dispositivo puede abrirlos. Ábrelos y pulsa «Poner PIN» para protegerlos.") { Main("Abrir") { s.task { s.unlock() } } }
     val all = s.items ?: return; val app = s.prefs.of("app"); val view = app.str("view") ?: "full"; val q = fold(s.query ?: ""); val group = s.group
-    if (sec.group != null && group == null) {
-        val gs = remember(all, sec, q) { all.filter { !it.trash }.flatMap(sec.group).groupingBy { it }.eachCount().filterKeys { q in fold(it) }.toSortedMap(BY_NAME).toList() }
-        val head: (@Composable () -> Unit)? = if (q.isNotEmpty()) null else when (sec.id) { "series" -> { { SeriesCard(s) } }; "authors" -> { { AuthorsCard(s) } }; else -> null }
-        if (gs.isEmpty()) return if (head == null) Nothing(s, sec) else Column { head(); Box(Modifier.weight(1f)) { Nothing(s, sec) } }
-        val shift = if (head != null) 1 else 0
-        // una serie marcada son todos sus libros
-        val inside = remember(all, sec) { HashMap<String, ArrayList<String>>().apply { for (b in all) if (!b.trash) for (g in sec.group.invoke(b)) getOrPut(g) { ArrayList() } += b.id } }
-        SideEffect { s.picked.all = gs.mapNotNull { inside[it.first] } }
-        Quick({ i -> gs.getOrNull(i - shift)?.let { letterOf(it.first) } }) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) { head?.let { h -> item("cabecera") { h() } }; items(gs, { it.first }) { (g, n) -> Row(Modifier.fillMaxWidth().pick(s, inside[g].orEmpty()) { s.group = g }.background(pal.card).padding(18.dp, 14.dp), Arrangement.spacedBy(16.dp)) { Ico(sec.icon, tint = pal.mut); Text(g, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Small("$n") }; HorizontalDivider(color = pal.line) } } }
-        return
-    }
+    if (sec.group != null && group == null) return Groups(s, sec, all, q) { Nothing(s, sec) }
     val sort = sec.sort ?: app.str("sort") ?: "opened"; val flip = sec.sort == null && app.yes("flip")
     val list = remember(all, sec, q, group, sort, flip) {
         all.filter { b -> (if (sec.group != null) !b.trash && group in sec.group.invoke(b) else sec.filter!!(b)) && (q.isEmpty() || q in b.search) }

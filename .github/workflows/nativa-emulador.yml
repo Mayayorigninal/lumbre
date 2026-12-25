@@ -3,7 +3,7 @@ name: Android nativo en emulador
 on:
   workflow_dispatch:
     inputs:
-      partes: { description: 'Solo estas, separadas por espacios (traslado lectura formatos manga novedades nube giros enlinea rotos extensiones fichas comunes seleccion series lista oculto tareas antiguo). Vacío: todas', default: '' }
+      partes: { description: 'Solo estas, separadas por espacios (traslado lectura formatos manga novedades nube giros enlinea rotos extensiones fichas comunes seleccion series lista oculto simbolos tareas antiguo). Vacío: todas', default: '' }
 permissions:
   contents: read
   actions: read
@@ -14,7 +14,7 @@ jobs:
     steps:
       - id: x
         env: { PARTES: '${{ inputs.partes }}' }
-        run: echo "lista=$(jq -cn --arg p "${PARTES:-traslado lectura formatos manga novedades nube giros enlinea rotos extensiones fichas comunes seleccion series lista oculto tareas antiguo}" '$p | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+        run: echo "lista=$(jq -cn --arg p "${PARTES:-traslado lectura formatos manga novedades nube giros enlinea rotos extensiones fichas comunes seleccion series lista oculto simbolos tareas antiguo}" '$p | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
   emulador:
     needs: partes
     name: ${{ matrix.parte }}

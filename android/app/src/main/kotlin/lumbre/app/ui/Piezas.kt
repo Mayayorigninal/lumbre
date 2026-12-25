@@ -53,7 +53,7 @@ val pal: Palette @Composable @ReadOnlyComposable get() = LocalPalette.current
 
 private val made = HashMap<String, ImageVector>()
 fun iconOf(name: String, fill: Boolean = false): ImageVector = made.getOrPut("$name$fill") {
-    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(ICONS.getValue(name)).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, fill = if (fill) SolidColor(Color.Black) else null).build()
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(if (name.startsWith("s:")) SYMBOLS.getValue(name.drop(2)).path else ICONS.getValue(name)).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, fill = if (fill) SolidColor(Color.Black) else null).build()
 }
 @Composable fun Ico(name: String, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current, fill: Boolean = false) = Icon(iconOf(name, fill), null, modifier, tint)
 @Composable fun IconBtn(name: String, label: String, on: Boolean = false, tint: Color = LocalContentColor.current, fill: Boolean = false, onClick: () -> Unit) =

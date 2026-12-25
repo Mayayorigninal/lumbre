@@ -129,6 +129,21 @@ class MangaTest {
         assertTrue(resetCover(a, "books", "l")); assertTrue(resetCover(a, "mangas", "1:/m")); all(); assertEquals("original" to "original", text(a, "l") to text(b, "l")); assertEquals("fuente" to "fuente b", text(a, key) to text(b, key)); assertTrue(File(d.dir, "covers").list()!!.none { "~" in it })
         setOwnCover(a, "books", "l", "x".toByteArray()); all(); a.tombstone("books", "l"); all(); assertNull(b.cover("l")); assertTrue(File(d.dir, "covers").list()!!.none { it.startsWith("l") })
     }
+    @Test fun `símbolos y fotos de colecciones entre dispositivos y en las copias`() {
+        val a = MemoryStore(); val b = MemoryStore(); val d = Disk(a.temp().let { it.delete(); it.mkdirs(); it }); val key = markKey(markId("cols", "Ñu/ñu: 1")); val name = "Ñu/ñu: 1"
+        fun all() { sync(a, d); sync(b, d); sync(a, d) }
+        fun mark(s: MemoryStore, n: String = name) = marksOf(s)[markId("cols", n)]
+        fun photos() = File(d.dir, "covers").list()!!.toList()
+        setMark(a, "cols", name, "atom", null); all(); assertEquals("atom", mark(b)!!.str("icon")); assertNull(b.cover(key))
+        Thread.sleep(3); setMarkPhoto(b, "cols", name, "foto".toByteArray()); all(); assertEquals("foto", a.cover(key)!!.readText()); assertNull(mark(a)!!.str("icon")); assertEquals(1, photos().size)
+        // en una copia, a un dispositivo vacío y sin nube
+        val zip = a.temp(); exportBackup(a, zip.outputStream(), false); val c = MemoryStore(); importBackup(c, zip); assertEquals("foto", c.cover(key)!!.readText()); dropMark(c, "cols", name); assertNull(c.cover(key))
+        // al cambiar de nombre va con él; si el nuevo ya tenía, se queda el suyo
+        Thread.sleep(3); assertTrue(moveMark(a, "cols", name, "Otra")); all(); assertNull(mark(b)); assertNull(b.cover(key)); assertEquals("foto", b.cover(markKey(markId("cols", "Otra")))!!.readText()); assertEquals(1, photos().size)
+        setMark(a, "cols", "Tercera", "book-open", "#3f6373"); assertEquals(false, moveMark(a, "cols", "Tercera", "Otra")); assertEquals(false, moveMark(a, "cols", "Nada", "Más"))
+        // volver a un símbolo borra la foto de todas partes
+        Thread.sleep(3); setMark(b, "cols", "Otra", "leaf", null); all(); assertEquals("leaf", mark(a, "Otra")!!.str("icon")); assertNull(a.cover(markKey(markId("cols", "Otra")))); assertEquals(0, photos().size)
+    }
     @Test fun `un manga seguido conserva su titulo`() {
         val d = obj("""{"title":"Otro nombre"}""").with("chapters" to chapters("/1" to 1.0)); val m = obj("""{"id":"1:/m","title":"Uno"}""")
         assertEquals("Uno", refreshed(m, m, d).manga.str("title")); assertEquals("Otro nombre", refreshed(m, null, d).manga.str("title")); assertEquals("Otro nombre", refreshed(m, m.with("title" to j("")), d).manga.str("title"))

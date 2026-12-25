@@ -10,6 +10,7 @@ Los textos de las licencias están en `licencias/` o dentro de la carpeta de cad
 | `marked.esm.js` | markedjs/marked | 18.4.4 | MIT |
 | `fflate.js` | 101arrowz/fflate | 0.8.4 | MIT |
 | `djvu.js` | RussCoder/djvujs | 0.5.4 | GPL-2.0-or-later |
+| `../js/symbols.js` | Lucide (dibujos de los símbolos; algunos, de Feather) | 1.96.0 | ISC (y MIT) |
 | `../fonts/` | Literata, Atkinson Hyperlegible, OpenDyslexic (Fontsource) | 5.3.1 | OFL-1.1 |
 
 Cambio propio en `foliate-js/pdf.js`: los índices con destinos rotos ya no impiden

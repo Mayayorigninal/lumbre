@@ -183,6 +183,28 @@ class BaseTest {
         assertEquals(2, c.add(m, m.objs("chapters"))); assertEquals(1, c.add(m, m.objs("chapters").take(1))); assertEquals(2, c.list.size); c.pause(); assertEquals(2, Cola(app, app.manga).list.size); assertEquals("En pausa", Cola(app, app.manga).paused)
         c.drop(setOf("9:/q#/1")); assertEquals(listOf("Dos"), c.list.map { it.name }); c.clear(); assertEquals(0, Cola(app, app.manga).list.size); assertNull(c.paused)
     }
+    @Test fun `cada coleccion recibe un simbolo que le va`() {
+        for ((name, id) in listOf("Química" to "atom", "Biología 2" to "dna", "Recetas de cocina" to "chef-hat", "MATEMÁTICAS" to "calculator", "Novela negra" to "fingerprint-pattern", "Programación" to "code", "Viajes" to "plane", "Poesía" to "feather")) assertEquals(name, id, lumbre.app.ui.suggest(name).first())
+        for (name in listOf("", "Xyz", "La de mi tía", "2024")) assertEquals(name, emptyList<String>(), lumbre.app.ui.suggest(name))
+        // todos se pueden dibujar
+        for (id in lumbre.app.ui.SYMBOLS.keys) lumbre.app.ui.iconOf("s:$id"); for (n in lumbre.app.ui.ICONS.keys) lumbre.app.ui.iconOf(n)
+    }
+    @Test fun `las series y colecciones se ordenan`() {
+        val l = { p: List<Triple<String, String, Long>> -> for ((id, s, t) in p) db.put("books", book(id, "series" to j(s), "seriesPos" to j(id.drop(1)), "opened" to j(t), "done" to j(t == 9L))); db.items() }(listOf(Triple("a10", "Beta", 1L), Triple("a2", "Beta", 2L), Triple("b1", "alfa", 9L), Triple("c1", "Gama 10", 0L), Triple("c2", "Gama 2", 0L)))
+        val sec = SECTIONS.first { it?.id == "series" }!!; val by = { how: String, flip: Boolean -> lumbre.app.ui.groupsOf(l, sec, "", how, flip).map { it.name } }
+        assertEquals(listOf("alfa", "Beta", "Gama 2", "Gama 10"), by("name", false)); assertEquals("Gama 10", by("name", true)[0]); assertEquals("Beta", by("count", false)[0]); assertEquals(listOf("alfa", "Beta"), by("opened", false).take(2)); assertEquals(by("name", false), by("raro", false))
+        val g = lumbre.app.ui.groupsOf(l, sec, "be", "name", false).single(); assertEquals(listOf("a2", "a10"), g.ids); assertEquals(0, g.read)
+    }
+    @Config(sdk = [28], application = Lumbre::class) @Test fun `cambiar el nombre junta, lleva su simbolo y se deshace`() {
+        val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val f = { id: String, k: String -> db.get("books", id)!!.let { if (k == "cols") it.strs(k).toString() else it.str(k) } }
+        try {
+            db.put("books", book("r1", "author" to j("M. Cervantes, Ana"), "cols" to j(listOf("Uno", "Dos")), "priv" to j(true))); db.put("books", book("r2", "author" to j("Miguel de Cervantes"), "cols" to j(listOf("Dos")))); db.put("books", book("r3", "manga" to j("9:/z"), "author" to j("M. Cervantes"), "cols" to j(listOf("Uno"))))
+            setMark(db, "cols", "Uno", "atom", null); val back = lumbre.app.ui.renameGroup(app, "cols", "Uno", "Dos"); assertEquals(listOf("[Dos]", "[Dos]", "[Dos]"), listOf("r1", "r2", "r3").map { f(it, "cols") }); assertEquals("atom", marksOf(db).values.single().str("icon"))
+            back(); assertEquals(listOf("[Uno, Dos]", "[Dos]", "[Uno]"), listOf("r1", "r2", "r3").map { f(it, "cols") }); assertEquals(markId("cols", "Uno"), marksOf(db).keys.single())
+            assertEquals(listOf("M. Cervantes" to "Miguel de Cervantes"), lumbre.app.ui.twins(db.items(), emptySet()).map { (a, b) -> listOf(a.name, b.name).sorted().let { it[0] to it[1] } })
+            lumbre.app.ui.renameGroup(app, "authors", "M. Cervantes", "Miguel de Cervantes"); assertEquals(listOf("Miguel de Cervantes, Ana", "Miguel de Cervantes", "M. Cervantes"), listOf("r1", "r2", "r3").map { f(it, "author") }); assertEquals(0, lumbre.app.ui.twins(db.items(), emptySet()).size)
+        } finally { for (b in db.items()) db.tombstone("books", b.id); for (m in marksOf(db).keys) db.tombstone("prefs", m) }
+    }
     @Test fun `marcar varios`() {
         val e = lumbre.app.ui.Eleccion(); e.all = listOf(listOf("a"), listOf("b", "c"), listOf("d"), listOf("e")); e.hold(e.all[0]); assertEquals(setOf("a"), e.ids.toSet())
         e.toggle(e.all[1]); assertEquals(3, e.size); assertTrue(e.has(e.all[1])); e.toggle(e.all[1]); assertEquals(setOf("a"), e.ids.toSet())

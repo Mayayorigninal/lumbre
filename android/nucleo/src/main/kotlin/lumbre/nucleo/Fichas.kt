@@ -191,3 +191,16 @@ class OpenLibrary(private val base: String = "https://openlibrary.org") {
 }
 /** «J. R. R. Tolkien» y «John Ronald Tolkien» son la misma persona; basta el apellido. */
 fun sameWho(a: String, b: String): Boolean { val x = bareTitle(a).split(" ").filter { it.length > 2 }.toSet(); val y = bareTitle(b).split(" ").filter { it.length > 2 }.toSet(); return x.isNotEmpty() && y.isNotEmpty() && x.any { it in y } }
+
+/** ¿Puede ser la misma persona escrita de otra forma? Más estricto que `sameWho`: sirve para proponer juntar dos autores, no para dar por bueno un dato. */
+fun samePerson(a: String, b: String): Boolean {
+    fun parts(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() && it !in LINKS }
+    val x = parts(a); val y = parts(b); val (less, more) = if (x.size <= y.size) x to y else y to x; if (less.size < 2) return false
+    val left = more.toMutableList(); var whole = 0
+    // primero las palabras enteras; luego, las iniciales con lo que quede
+    val rest = less.filter { w -> if (w.length > 1 && left.remove(w)) { whole++; false } else true }
+    return whole > 0 && rest.all { w -> val i = left.indexOfFirst { it[0] == w[0] && (it.length == 1 || w.length == 1) }; if (i >= 0) left.removeAt(i); i >= 0 }
+}
+private val LINKS = setOf("de", "del", "la", "las", "los", "y", "van", "von", "der", "da", "do", "dos")
+/** Las letras de un autor sin foto: la del nombre y la del último apellido. */
+fun initials(name: String): String { val w = name.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() && it.lowercase() !in LINKS }; return (if (w.size > 1) "${w.first()[0]}${w.last()[0]}" else w.firstOrNull()?.take(1) ?: "?").uppercase() }

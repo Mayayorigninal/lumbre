@@ -40,13 +40,16 @@ fun importBackup(s: Store, file: File, onStep: (String) -> Unit = {}): Restored 
     val zip = try { ZipFile(file) } catch (_: Exception) { throw Exception("El archivo no es una copia de Lumbre") }
     zip.use {
         val st = zip.getEntry("state.json") ?: throw Exception("El archivo no es una copia de Lumbre")
-        importState(s, JSON.parseToJsonElement(zip.getInputStream(st).use { it.readBytes().decodeToString() }).jsonObject)
+        val state = JSON.parseToJsonElement(zip.getInputStream(st).use { it.readBytes().decodeToString() }).jsonObject; importState(s, state)
+        // fotos de colecciones, series y autores: solo si lo que ha quedado es lo de la copia
+        val marks = state.objs("prefs").filter { it.id.startsWith(MARK) && it.long("cov") != 0L && s.get("prefs", it.id)?.long("cov") == it.long("cov") }.associate { markKey(it.id) to it.long("cov") }
         val live = s.live("books").mapTo(HashSet()) { it.id }
         val here = s.fileIds(); val covers = s.coverIds(); var files = 0
         for (e in zip.entries()) {
             val (dir, name) = PART.find(e.name)?.destructured ?: continue
             if (dir == "fonts") { s.setFont(URLDecoder.decode(name.replace("+", "%2B"), "UTF-8"), zip.getInputStream(e).use { it.readBytes() }); continue }
             val id = name.replace(Regex("\\.\\w+$"), "")
+            if (dir == "covers" && id in marks) { if ((s.local("cov:$id") as? JsonPrimitive)?.longOrNull != marks[id]) { s.setCover(id, zip.getInputStream(e).use { it.readBytes() }); s.setLocal("cov:$id", j(marks.getValue(id))) }; continue }
             if (id !in live) continue
             if (dir == "covers") { if (id !in covers) s.setCover(id, zip.getInputStream(e).use { it.readBytes() }); continue }
             files++; onStep("Recuperando libro $files")

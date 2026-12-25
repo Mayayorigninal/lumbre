@@ -155,6 +155,7 @@ fun sync(s: Store, d: Driver, o: SyncOptions = SyncOptions()): SyncResult {
         } catch (e: Exception) { errors += "${b.str("title")}: ${e.message}" }
     }
     for (m in s.all("mangas")) if (!m.deleted && ("cov" in m || s.local("cov:${coverKey(m.id)}") != null)) try { if (syncCover(s, d, "mangas", m, rCovers)) changed += "mangas" } catch (e: Exception) { errors += "${m.str("title")}: ${e.message}" }
+    for (p in s.all("prefs")) if (p.id.startsWith(MARK) && (p.deleted || p.long("cov") != 0L || s.local("cov:${markKey(p.id)}") != null)) try { if (syncCover(s, d, "prefs", p, rCovers)) changed += "prefs" } catch (e: Exception) { errors += "${p.id.substringAfterLast(':')}: ${e.message}" }
     if (asked.isNotEmpty()) { val now = s.fileIds(); s.setLocal("asked", j(asked.filter { it !in now })) }
     saveRemote(s, remote)
     s.setLocal("space", runCatching { d.space() }.getOrNull()?.let { buildJsonObject { put("free", it) } })

@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.mayayorigninal.lumbre"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7100 // la 0.7.0 llevaba el 7000
-        versionName = "0.7.1"
+        versionCode = 7200 // la 0.7.1 llevaba el 7100
+        versionName = "0.7.2"
         manifestPlaceholders["nombre"] = "Lumbre"
     }
     // un APK por procesador: cada teléfono descarga solo su parte

@@ -3,7 +3,7 @@ name: Android nativo
 on:
   workflow_dispatch:
   push:
-    paths: [android/**, tools/paridad.mjs, tools/nativa.mjs, app/js/config.js, app/js/ui.js, .github/workflows/nativa.yml, app/js/sync/engine.js, app/js/manga/schedule.js, app/js/manga/migrate.js]
+    paths: [android/**, tools/paridad.mjs, tools/nativa.mjs, app/js/config.js, app/js/symbols.js, app/js/ui.js, .github/workflows/nativa.yml, app/js/sync/engine.js, app/js/manga/schedule.js, app/js/manga/migrate.js]
 permissions:
   contents: read
 env:

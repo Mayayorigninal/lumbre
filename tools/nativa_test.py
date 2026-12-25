@@ -1204,8 +1204,8 @@ def choose_books(seed):
     hold(names[0]); tap(names[1], exact=True); ok(see('2 seleccionados', 5), 'los libros se seleccionan', seen()); shot('140-libros')
     pick_chip('Serie'); time.sleep(1); shot('141-serie'); tap('Serie nueva'); sh("input text 'Mi serie'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2)
     ok(all(by()[n].get('series') == 'Mi serie' for n in names), 'dos libros a una serie nueva', [by()[n].get('series') for n in names])
-    hold(names[0]); tap(names[1], exact=True); pick_chip('Autor'); time.sleep(1); sh('input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do input keyevent 67; done'); sh("input text 'Ana Ruiz'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2)
-    ok(all(by()[n].get('author') == 'Ana Ruiz' for n in names), 'el autor de los dos a la vez', [by()[n].get('author') for n in names])
+    hold(names[0]); tap(names[1], exact=True); pick_chip('Autor'); time.sleep(1); sh('input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do input keyevent 67; done'); sh("input text 'Ana Soler'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(2)
+    ok(all(by()[n].get('author') == 'Ana Soler' for n in names), 'el autor de los dos a la vez', [by()[n].get('author') for n in names])
     # ordenar la serie: mantener pulsado, arrastrar y soltar
     section('Series'); time.sleep(1); tap('Mi serie', exact=True); time.sleep(1); shot('141b-serie')
     in_order = lambda: list(dict.fromkeys(t for t, x, y in sorted(screen(), key=lambda e: (e[2], e[1])) if t in names))
@@ -1352,6 +1352,50 @@ def tasks(seed):
     time.sleep(2); urllib.request.urlopen('http://127.0.0.1:8099/nuevo').read(); tab('Mi lista'); tap('Buscar capítulos nuevos', exact=True); sh('input keyevent 3'); ok(until(lambda: any(len(m['chapters']) == 4 for m in rec('mangas', lambda m: 'espada' in m['title'])), 40), 'buscar capítulos también acaba fuera de la app'); go()
 
 
+def marks(seed):
+    """Símbolos, fotos y vistas de colecciones, series y autores."""
+    seen = lambda: [t for t, *_ in screen()][:45]; was = pid()
+    by = lambda: {b['title']: b for b in rec('books', lambda b: not b.get('manga'))}; mark = lambda kind, name: next((r for r in rec('prefs') if r['id'] == f'mark:{kind}:{name}'), {})
+    clear = lambda: sh('input keyevent 123; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do input keyevent 67; done')
+    section('Libros'); time.sleep(1); known = by(); names = list(dict.fromkeys(t for t, *_ in screen() if t in known))[:2]
+    # una colección nueva propone su símbolo
+    hold(names[0]); tap(names[1], exact=True); pick_chip('Colecciones'); tap('Nueva colección'); sh("input text 'Quimica'"); time.sleep(1); tap('Crear', exact=True)
+    ok(see('¿Este símbolo para', 8) and see('Átomo', 2, True), 'propone el átomo para «Quimica»', seen()); shot('190-propuesta'); tap('Usar', exact=True); time.sleep(1); ok(mark('cols', 'Quimica').get('icon') == 'atom', 'y lo pone', mark('cols', 'Quimica')); tap('Cerrar', exact=True)
+    if see('seleccionado', 2): sh('input keyevent 4'); time.sleep(1)
+    view = lambda: next((r['value'].get('view') for r in rec('prefs') if r['id'] == 'app'), None); books = view()
+    for sec, name in (('Colecciones', 'Quimica'), ('Autores', by()[names[0]]['author'])):
+        section(sec); time.sleep(1); shot(f'191-{sec}')
+        for how in ('Completa', 'Miniaturas', 'Cuadrícula', 'Breve'):
+            tap('Ver y ordenar', exact=True); tap(how, exact=True); time.sleep(1.5); shot(f'191-{sec}-{how}'); l = seen()
+            count = any(re.match(r'\d+ libros?( ·|$)', t) for t in l); ok(see(name, 3, True) and count == (how in ('Completa', 'Miniaturas')), f'{sec}: vista {how}', l)
+    ok(view() == books, 'sin cambiar la vista de los libros', (books, view()))
+    section('Colecciones'); tap('Ver y ordenar', exact=True); tap('Ordenar por número de libros'); ok(see('Quimica', 5, True), 'se ordenan', seen()); tap('Ver y ordenar', exact=True); tap('Miniaturas', exact=True)
+    # cambiar el símbolo, su color y buscar otro
+    tap('Quimica', exact=True); time.sleep(1); tap('Símbolo o foto', exact=True); ok(see('Van con «Quimica»', 8) and see('Matraz', 2, True), 'sugiere los que van con el nombre', seen()); shot('192-simbolos')
+    tap('Color 8', exact=True); time.sleep(1); ok(mark('cols', 'Quimica').get('color') and mark('cols', 'Quimica')['icon'] == 'atom', 'cambia el color', mark('cols', 'Quimica'))
+    tap('Buscar un símbolo'); sh("input text 'casti'"); time.sleep(1.5); sh('input keyevent 111'); time.sleep(1); tap('Castillo', exact=True); time.sleep(1); shot('193-buscado'); ok(mark('cols', 'Quimica').get('icon') == 'castle', 'y el símbolo', mark('cols', 'Quimica'))
+    # una foto propia
+    import struct, zlib
+    raw = b''.join(b'\0' + bytes(v for x in range(300) for v in (x * 255 // 300, y * 255 // 450, 160)) for y in range(450)); part = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+    f = OUT.parent / 'foto.png'; f.write_bytes(b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', 300, 450, 8, 2, 0, 0, 0)) + part(b'IDAT', zlib.compress(raw)) + part(b'IEND', b'')); adb('push', str(f), '/sdcard/Pictures/foto.png'); sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Pictures/foto.png'", check=False); time.sleep(3)
+    for _ in range(4):
+        if see('Elegir una foto', 1, True): break
+        sh('input swipe 540 1100 540 1900 200'); time.sleep(1)
+    tap('Elegir una foto', exact=True); time.sleep(5); shot('194-selector'); at = next(((x, y) for t, x, y in screen() if re.search(r'(Photo|Foto|Media item) ?(taken|tomada|,)?', t) and 300 < y and t not in ('Photos', 'Fotos')), (180, 1150)); sh(f'input tap {at[0]} {at[1]}'); time.sleep(3)
+    for t in ('Done', 'Add', 'Listo', 'Añadir'):
+        if see(t, 1, True) and not see('Elegir una foto', 1, True): tap(t, exact=True); time.sleep(2)
+    ok(until(lambda: mark('cols', 'Quimica').get('cov'), 10), 'una foto propia', (mark('cols', 'Quimica'), seen())); shot('195-foto'); tap('Listo', exact=True); back(); time.sleep(1); shot('196-coleccion-foto')
+    # cambiar de nombre desde la barra de selección, con lo suyo
+    hold('Quimica'); pick_chip('Cambiar el nombre'); clear(); sh("input text 'Ciencia'"); time.sleep(1); tap('Guardar', exact=True); ok(see('Ahora se llama', 5), 'cambia de nombre', seen()); time.sleep(1); ok(all(by()[n]['cols'].count('Ciencia') == 1 and 'Quimica' not in by()[n]['cols'] for n in names) and mark('cols', 'Ciencia').get('cov') and not mark('cols', 'Quimica'), 'y se lleva su foto', [by()[n]['cols'] for n in names]); shot('197-ciencia')
+    # dos autores que son el mismo
+    section('Libros'); hold(names[0]); pick_chip('Más'); tap('Editar datos', exact=True) if see('Editar datos', 2, True) else None; time.sleep(1)
+    at = see(by()[names[0]]['author'], 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'Aurelio Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
+    hold(names[1]); pick_chip('Editar datos'); time.sleep(1); at = see(by()[names[1]]['author'], 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'A. Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
+    ok([by()[n]['author'] for n in names] == ['Aurelio Prado', 'A. Prado'], 'dos escritos distinto', [by()[n]['author'] for n in names])
+    section('Autores'); ok(see('parecen el mismo', 15), 'avisa de que parecen el mismo', seen()); shot('198-autores'); tap('Ver', exact=True); time.sleep(1); shot('199-juntar'); at = [(x, y) for t, x, y in screen() if t == 'Aurelio Prado'][-1]; sh(f'input tap {at[0]} {at[1]}'); ok(until(lambda: [by()[n]['author'] for n in names] == ['Aurelio Prado'] * 2, 8), 'y los junta', [by()[n]['author'] for n in names])
+    ok(pid() == was, 'sin cerrarse')
+
+
 def hold(name):
     at = see(name, 15, True)
     if not at:
@@ -1454,6 +1498,8 @@ def main():
             step(looks, seed)
         elif PART == 'oculto':
             step(veiled, seed)
+        elif PART == 'simbolos':
+            step(marks, seed)
         elif PART == 'tareas':
             step(tasks, seed)
         elif PART == 'series':

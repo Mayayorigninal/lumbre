@@ -15,7 +15,7 @@ Objetivo: que gaste lo mínimo en un móvil ARM modesto (debe ir en Android 8 co
   | `lector/` | `Lector` (estado), `LectorUi` (barras y paneles), `MotorFijo` (PDF y cómic, nativo; recibe las páginas de una clase de `Paginas.kt`), `Enlinea` (capítulo que se lee de su web, página a página), `MotorWeb` (lo demás), `Voz` |
   | `manga/` | `Motor` (carga `motor.apk` aislado), `Manga` (lista, descargas, avisos, PIN), `Cola` (descargas pendientes, guardadas), `Hojas` (páginas sueltas y su caché), `Comparar` (buscar un manga en otras fuentes), `Novedades` (extensiones por actualizar o abandonadas), `Vigilante` (con la app cerrada), `Dispositivo` (lo descargado con Mihon y Kotatsu, como una fuente más: `HERE`) |
   | `ui/` | `Estado` (qué se ve), `App` (menú y biblioteca), `Ficha`, `Aspecto`, `Palabras`, `ArchivosUi`, `MangaUi`, `MiLista` (vistas, filtros y orden de la lista), `Rastro` (historial, estadísticas, almacenamiento, incógnito, cola y franja de tareas), `MangaHojas`, `ComparaUi` (cambiar de fuente, uno o varios), `Elegir` (marcar varios y su barra), `Completar` (carátulas, series y Open Library), `WebUi` (abrir la web de una fuente), `NubeUi`, `Piezas` (botones, hojas, colores), `Barra` (barra lateral rápida) |
-- `ui/Generado.kt` (temas, iconos, ajustes de fábrica) lo escribe `tools/nativa.mjs` a partir de `app/js/config.js` y `ui.js`: no tocarlo a mano.
+- `ui/Generado.kt` (temas, iconos, ajustes de fábrica) lo escribe `tools/nativa.mjs` a partir de `app/js/config.js`, `symbols.js` y `ui.js`: no tocarlo a mano.
 - `MotorWeb` usa foliate-js y `app/js/formats.js` a través de `app/js/nativa.js` (órdenes `Lector.*`, respuestas por `Nativa`): una app nativa
   también lo necesita para mostrar HTML. El WebView solo existe mientras se lee uno de esos libros.
 
@@ -43,6 +43,8 @@ Objetivo: que gaste lo mínimo en un móvil ARM modesto (debe ir en Android 8 co
 - **Lo oculto:** quién lo está lo decide solo `Manga.hiddenOf` (el manga, si está en la lista; si no, `priv` en el libro o su serie). `Estado.items` ya llega filtrado y `Estado.veiled` dice cuáles son:
   lo que lea la base por su cuenta (archivos, espacio, estadísticas, avisos) tiene que pasar por `hiddenOf`, `hiddenPaths` o `isHidden`. Al dejar de seguir un manga se marcan sus capítulos **antes** de soltarlos (`unfollow`).
   Si se añade una sección o una pantalla con títulos, añadirla a `lo oculto no asoma en ninguna seccion` (`BaseTest`) y a `walk` en la parte `oculto`.
+- `ui/Marcas.kt`: listas de series, colecciones, autores, formatos y carpetas (`Groups`), con vista y orden propios de cada una y de este dispositivo (`view:…`, `sort:…`). Símbolo, color y foto van en `prefs` con id `mark:<clase>:<nombre>`
+  (`nucleo/Caratulas.kt`) y se sincronizan; al cambiar un nombre, siempre con `renameGroup`, que se los lleva. Los símbolos salen de `app/js/symbols.js`.
 - Lo que tarde más de unos segundos se lanza con `app.tareas.run(clase, nombre)`: se ve arriba y en la notificación, se para con un botón y no muere al salir. Su texto nunca dice un título oculto.
   Lo que encuentre se guarda según llega (`Fichas`, `Cola`, `buscando`) y se retoma en `Tareas.resume`. Nada cambia en los libros sin que el usuario lo acepte.
 - Modo incógnito (`app.incognito`): no se guarda posición, leídos, tiempo ni AniList, y lo que no estaba en la base se lee con una ficha suelta (`Estado.Open.book`). Lo nuevo que apunte algo al leer debe mirarlo.
@@ -69,7 +71,7 @@ Objetivo: que gaste lo mínimo en un móvil ARM modesto (debe ir en Android 8 co
 - `gh workflow run nativa-emulador.yml --ref <rama> [-f partes="lectura manga"]` (`tools/nativa_test.py`) instala la 0.3, la llena, pone la nueva encima y
   comprueba traslado, lectura, formatos, manga, nube y avisos, y Android 8.1. Pruebas duras: `giros` (girar en todo), `enlinea` (web lenta, rota o sin red; cierre a la fuerza), `rotos` (archivos dañados);
   `comunes` (los fallos de los que más se quejan en Mihon, Kotatsu y otros lectores);
-  además `extensiones` (actualizar, comparar, abandonadas, traer de Mihon) y `fichas` (documentos, series, carátulas), `seleccion` (marcar varios mangas y no ocultar sin querer) `series` (marcar libros y ordenar una serie arrastrando), `lista` (vistas, filtros, incógnito, historial, estadísticas y espacio), `oculto` (oculta un manga, un libro y un documento y recorre todas las secciones) y `tareas` (segundo plano, cola y notificación); mide las dos y guarda capturas. Usa el último APK compilado.
+  además `extensiones` (actualizar, comparar, abandonadas, traer de Mihon) y `fichas` (documentos, series, carátulas), `seleccion` (marcar varios mangas y no ocultar sin querer) `series` (marcar libros y ordenar una serie arrastrando), `lista` (vistas, filtros, incógnito, historial, estadísticas y espacio), `simbolos` (símbolos, fotos y vistas de colecciones y autores), `oculto` (oculta un manga, un libro y un documento y recorre todas las secciones) y `tareas` (segundo plano, cola y notificación); mide las dos y guarda capturas. Usa el último APK compilado.
   Mirar siempre las capturas.
 - Cuánto tarda en abrirse cada libro: `adb logcat -s Lumbre`. Para leer la traza de un cierre: artefacto `mapa-r8` de la misma compilación.
 - `-f partes=perfil` dice en qué se va el procesador al arrancar y al deslizar. En el emulador, más del 90 % es su tarjeta gráfica simulada

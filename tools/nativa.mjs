@@ -1,7 +1,8 @@
 // Pasa a Kotlin los temas, colores, fuentes, ajustes por defecto e iconos del PC, para no mantenerlos dos veces.
-//   node tools/nativa.mjs        (tras cambiar app/js/config.js o los iconos de app/js/ui.js; la CI comprueba que está al día)
+//   node tools/nativa.mjs        (tras cambiar app/js/config.js, app/js/symbols.js o los iconos de app/js/ui.js; la CI comprueba que está al día)
 import { readFileSync, writeFileSync } from 'node:fs'
 import * as C from '../app/js/config.js'
+import { SYMBOLS } from '../app/js/symbols.js'
 const q = s => JSON.stringify(s).replaceAll('$', '\\$')
 const map = o => `linkedMapOf(${Object.entries(o).map(([k, v]) => `${q(k)} to ${q(v)}`).join(', ')})`
 
@@ -14,7 +15,7 @@ const arcs = d => d.replace(/([aA])([^a-zA-Z]*)/g, (_, c, args) => {
 })
 const icons = new Function(`return {${/const P = \{([\s\S]*?)\n\}/.exec(readFileSync(new URL('../app/js/ui.js', import.meta.url), 'utf8'))[1]}}`)()
 
-writeFileSync(new URL('../android/app/src/main/kotlin/lumbre/app/ui/Generado.kt', import.meta.url), `// Creado por tools/nativa.mjs a partir de app/js/config.js y app/js/ui.js. No editar a mano.
+writeFileSync(new URL('../android/app/src/main/kotlin/lumbre/app/ui/Generado.kt', import.meta.url), `// Creado por tools/nativa.mjs a partir de app/js/config.js, symbols.js y ui.js. No editar a mano.
 package lumbre.app.ui
 
 data class ReadTheme(val id: String, val name: String, val bg: String, val fg: String, val link: String, val pattern: String = "none", val ink: String? = null)
@@ -33,5 +34,10 @@ ${Object.entries(C.DEFAULTS).map(([k, v]) => `    ${q(k)} to ${q(JSON.stringify(
 )
 internal val ICONS = mapOf(
 ${Object.entries(icons).map(([k, d]) => `    ${q(k)} to ${q(arcs(d))},`).join('\n')}
+)
+/** Los de colecciones y series. «words»: con qué se proponen y se buscan. */
+class Symbol(val group: String, val name: String, val words: String, val path: String)
+val SYMBOLS = linkedMapOf(
+${Object.entries(SYMBOLS).flatMap(([g, l]) => Object.entries(l).map(([k, [n, w, d]]) => `    ${q(k)} to Symbol(${q(g)}, ${q(n)}, ${q(w)}, ${q(arcs(d))}),`)).join('\n')}
 )
 `)

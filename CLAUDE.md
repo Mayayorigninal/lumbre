@@ -54,6 +54,7 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 | Voz | `app/js/reader/tts.js` |
 | Diccionarios e idiomas | `app/js/dictionary.js` (`LANGS`) |
 | Otro servicio de sincronización | clase con la interfaz de `app/js/sync/engine.js` + `DRIVERS` en `sync/view.js` |
+| Símbolos para colecciones y series | `app/js/symbols.js` (y después `tools/nativa.mjs`); no cambiar sus claves |
 | Iconos y piezas de interfaz | `app/js/ui.js`; estilos en `app/css/app.css` |
 | Permisos nativos y HTTP | `src-tauri/capabilities/`, `src-tauri/src/lib.rs` |
 
@@ -89,6 +90,8 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 
 ## Pendiente
 - **Sin descargas públicas todavía** (decidido el 2026-12-24): se publicarán versiones cuando la de PC iguale a la de Android y las dos sean estables.
+- **Objetivo del usuario para la 1.0:** depender lo menos posible de otros, para que si algo se rompe sea por algo nuestro. Lo que va dentro con versión fijada (PDF.js, símbolos) no se rompe solo:
+  empezar por lo que cambia sin avisar. Que al caer una web, una extensión, Open Library o AniList el resto siga funcionando y se diga qué falló; después, ver qué librerías se pueden quitar. Reescribir una solo si sale ganando.
 - **Idea investigada el 2026-12-24 y sin decidir:** aprender idiomas (solo Android). Guardar la frase de cada palabra y enviarla a AnkiDroid (su API, opcional);
   repaso propio con FSRS solo si se echa en falta. Japonés en manga: tocar un bocadillo, leerlo y buscarlo. Partir de Yomihon (Apache 2.0:
   `FastOcrEngine`, `JapaneseDeinflector`, diccionarios Yomitan) con los modelos `mocr_2025` de `bluolightning/manga-ocr-tflite` (unos 80 MB, descarga aparte con huella fijada).
@@ -99,7 +102,7 @@ La versión de Tauri para Android (`src-tauri/mihon/android`, `src-tauri/almacen
 - DOC: imágenes flotantes, WMF/EMF y Word 6/95.
 - Miniaturas de texto fluido en libros de derecha a izquierda o verticales.
 - **Descartado por el usuario para «Mi lista»:** ordenar por última comprobación, fecha de obtención o número de capítulos, filtro de favoritos, interruptor general «Solo descargados» y «Apóyanos».
-- **PC, para igualar a Android 0.7** (sin prisa): sección «Ocultos» para libros y documentos (`priv`; hoy el PC los esconde, pero solo se devuelven desde Android);
+- **PC, para igualar a Android 0.7** (sin prisa): símbolos, fotos y vistas de colecciones, series y autores (`ui/Marcas.kt`; registros `mark:…` de `prefs`, que hoy conserva; allí la vista tampoco cambia esas listas), sección «Ocultos» para libros y documentos (`priv`; hoy el PC los esconde, pero solo se devuelven desde Android);
   vistas, títulos por fila, filtros de tres estados y órdenes nuevos de «Mi lista» (`ui/MiLista.kt`); cola de descargas, historial, modo incógnito, almacenamiento y estadísticas (`ui/Rastro.kt`), y no perder
   la búsqueda de autores al cerrarla. De la 0.6: documentos aparte, carátulas propias (`cov`, `lock` y `covers/<clave>~<cov>.jpg`, que hoy conserva pero no enseña), autores y series
   (`nucleo/Fichas.kt`), marcar varios libros o mangas a la vez (`ui/Elegir.kt`), orden de la lista de manga que no cambie al leer (`sortMangas`), «Actualizaciones» con carátulas y ofrecer el PIN al ocultar, leer capítulos sin descargarlos (los registros `online: true` no tienen archivo: ahora no se pueden abrir allí), páginas dobles partidas o giradas, comparar fuentes y,

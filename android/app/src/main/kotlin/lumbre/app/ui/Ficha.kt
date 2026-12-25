@@ -73,7 +73,7 @@ fun Estado.editCollections(l: List<Item>) = sheet(if (l.size == 1) "Colecciones"
     val names = remember { items.orEmpty().flatMap { it.cols }.distinct().sortedWith(BY_NAME).toMutableStateList() }; val mine = remember { mutableStateMapOf<String, Int>().apply { for (b in l) for (c in b.cols) this[c] = (this[c] ?: 0) + 1 } }
     val put = { n: String, on: Boolean -> mine[n] = if (on) l.size else 0; task { io { db.batch { for (b in l) db.get("books", b.id)?.let { r -> val c = r.strs("cols"); if ((n in c) != on) lib.update(b.id, "cols" to j(if (on) c + n else c - n)) } } } } }
     for (n in names) Some(n, mine[n] ?: 0, l.size) { put(n, it) }
-    Line("Nueva colección", Modifier.padding(20.dp, 10.dp)) { task { val n = prompt("Nueva colección", yes = "Crear") ?: return@task; if (n.isEmpty()) return@task; if (n !in names) names += n; put(n, true) } }
+    Line("Nueva colección", Modifier.padding(20.dp, 10.dp)) { task { val n = prompt("Nueva colección", yes = "Crear") ?: return@task; if (n.isEmpty()) return@task; if (n !in names) names += n; put(n, true); offerSymbol(n) } }
 }
 /** Algo que pueden tener todos, algunos (`n` de `of`) o ninguno. */
 @Composable
