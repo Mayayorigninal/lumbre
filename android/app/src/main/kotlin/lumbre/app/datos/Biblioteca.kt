@@ -32,6 +32,8 @@ private fun jpeg(src: Bitmap): ByteArray {
     val img = if (src.width > COVER) Bitmap.createScaledBitmap(src, COVER, maxOf(1, src.height * COVER / src.width), true) else src
     return ByteArrayOutputStream().also { img.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
 }
+/** Cambia cuando se limpian mejor autores y títulos, para repasar otra vez los que ya estaban. */
+private const val CLEANED = "2"
 private fun pdfMeta(f: File): Meta = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
     PdfiumCore().newDocument(fd).use { doc ->
         val m = doc.getDocumentMeta()
@@ -96,7 +98,7 @@ class Biblioteca(private val c: Context, val db: Base, private val prefs: Ajuste
         keep()
         val cover = m.cover?.let { runCatching { thumb(it) }.getOrNull() }
         cover?.let { db.setCover(id, it) }
-        val rec = JsonObject(mapOf("id" to j(id), "title" to j(m.title), "author" to j(m.author), "series" to j(m.series), "seriesPos" to j(m.seriesPos), "lang" to j(m.lang), "description" to j(m.description),
+        val rec = JsonObject(mapOf("id" to j(id), "title" to j(m.title), "author" to j(called(m.author, aliasesOf(db))), "series" to j(m.series), "seriesPos" to j(m.seriesPos), "lang" to j(m.lang), "description" to j(m.description),
             "format" to j(format), "name" to j(name), "size" to j(f.length()), "added" to j(System.currentTimeMillis()), "progress" to j(0), "cols" to j(emptyList()), "hasCover" to j(cover != null), "pages" to j(if ("manga" in extra) 0 else countPages(f, format))) + extra)
         return Added(db.put("books", rec), false)
     }
@@ -121,19 +123,29 @@ class Biblioteca(private val c: Context, val db: Base, private val prefs: Ajuste
         } finally { tmp.delete(); dir.deleteRecursively() }
     }
 
-    /** Lo que no se sabía de los libros ya añadidos: cuántas páginas tienen y, una sola vez, autores y títulos que no lo son. Va despacio y en segundo plano. */
+    /** Autores y títulos que no lo son. Lo que escribió el usuario se respeta, salvo fechas y trozos sueltos. Devuelve cuántos libros arregló. */
+    fun cleanNames(stop: () -> Boolean = { false }): Int {
+        val here = db.fileIds(); val names = aliasesOf(db); var n = 0
+        for (x in db.items()) { if (stop()) return n; if (x.manga != null || x.trash) continue; val b = db.get("books", x.id)?.takeIf { !it.deleted } ?: continue; val format = b.str("format") ?: continue; val own = b.yes("own"); val author = b.str("author") ?: ""; val title = b.str("title") ?: ""
+            // lo ya guardado solo se da la vuelta si se ve que está partido: «Ana Ruiz, Homero» son dos personas
+            val flip = !own && (people(author, false) != author || author.split(", ").all(::isLone))
+            var a = called(people(author, flip), names); val m = if (own || isComic(format) || a.isNotEmpty() && !isNoTitle(title)) null else credible(Meta(title, a), b.str("name") ?: "")
+            // si solo había una fecha, quizá el archivo sí dice quién lo escribió: antes se leía peor
+            if (a.isEmpty() && author.isNotEmpty() && x.id in here) a = db.file(x.id)?.let { f -> runCatching { readMeta(f, b.str("name") ?: "", format) { if (format == "pdf") pdfMeta(f) else Meta() }.author }.getOrNull() }.orEmpty().let { called(it, names) }
+            if (a.isEmpty() && m != null) a = m.author; val t = m?.title?.ifEmpty { null } ?: title
+            if (a != author || t != title) { update(x.id, "title" to j(t), "author" to j(a)); n++ }
+        }
+        return n
+    }
+    /** Lo que no se sabía de los libros ya añadidos: cuántas páginas tienen y, una vez por cada mejora, autores y títulos que no lo son. Va despacio y en segundo plano. */
     fun review(stop: () -> Boolean) {
-        val first = db.local("fichas") == null; val here = db.fileIds(); var n = 0
+        val first = (db.local("fichas") as? kotlinx.serialization.json.JsonPrimitive)?.content != CLEANED; val here = db.fileIds(); val n = if (first) cleanNames(stop) else 0; if (stop()) return
         for (id in db.items().filter { it.manga == null && !it.trash }.map { it.id }) {
             if (stop()) return; val b = db.get("books", id)?.takeIf { !it.deleted } ?: continue; val format = b.str("format") ?: continue
-            if (first && !b.yes("own") && (isNobody(b.str("author") ?: "") || b.str("author").isNullOrEmpty() || !isComic(format) && isNoTitle(b.str("title") ?: ""))) {
-                val m = if (isComic(format)) Meta(b.str("title") ?: "", people(b.str("author") ?: "")) else credible(Meta(b.str("title") ?: "", b.str("author") ?: ""), b.str("name") ?: "")
-                if (m.title.isNotEmpty() && (m.title != b.str("title") || m.author != b.str("author"))) { update(id, "title" to j(m.title), "author" to j(m.author)); n++ }
-            }
             // sin marca de cambio: cada dispositivo lo cuenta solo, y no debe pisar nada de los otros
             if ("pages" !in b && id in here) db.file(id)?.let { f -> val p = countPages(f, format); db.get("books", id)?.takeIf { !it.deleted }?.let { db.putRaw("books", it.with("pages" to j(p))) } }
         }
-        if (first) { db.setLocal("fichas", j(1)); if (n > 0) android.util.Log.i("Lumbre", "$n fichas arregladas") }
+        if (first) { db.setLocal("fichas", j(CLEANED)); if (n > 0) android.util.Log.i("Lumbre", "$n fichas arregladas") }
     }
     /** La carátula que trae el propio archivo. */
     fun ownCover(id: String): ByteArray? { val b = db.get("books", id) ?: return null; val f = db.file(id) ?: return null; val format = b.str("format") ?: return null

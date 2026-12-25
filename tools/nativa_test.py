@@ -419,6 +419,10 @@ await w(1500);const {SYNCED}=await import('/js/db.js'),o={};for(const t of SYNCE
 return {all:o,ids,big:hash,manga:id,device:await db.get('local','device')??null,files:(await db.keys('files')).length,covers:(await db.keys('covers')).length}"""
 
 
+# muchos autores que comparten nombre o apellido, y uno escrito de las formas que se ven en los archivos
+WRITERS = "(i>=590?['Dostoyevsky, Fyodor, 1821-1881','1866','Fiódor Dostoievski','Fedor Dostoevskij','Dostoevsky','Фёдор Достоевский','F. Dostoievski','Fyodor Dostoevsky, Fyodor','Fyodor Dostoyevsky','Dostojewski, Fjodor (1821-1881)'][i-590]:['Ana','Luis','Marta','Pedro','Elena','Hugo','Irene','Raúl','Sonia','Tomás','Vera','Óscar','Nadia','Bruno','Clara','Diego','Emma','Félix','Gloria','Iván'][i%20]+' '+['Abad','Bravo','Cano','Duarte','Espino','Ferrer','Galán','Huerta','Ibarra','Jurado','Lozano','Molina','Navas','Olmedo','Prieto','Quiroga','Rivas','Salas','Tejada','Urrutia','Valero','Zamora'][(i/20|0)%22])"
+
+
 def old_app(numbers_too, again=True):
     adb('install', '-g', OLD, timeout=300)
     sh(f'appops set {PKG} MANAGE_EXTERNAL_STORAGE allow', check=False)
@@ -426,7 +430,7 @@ def old_app(numbers_too, again=True):
     p = Page()
     names = [n for n in ['quijote.epub', 'quijote.fb2', 'quijote.pdf', 'comic.cbz', 'quijote.docx'] if (SAMPLES / n).exists()]
     try:
-        seed = p.c.run('const NAMES=' + json.dumps(names) + ';' + SEED)
+        seed = p.c.run('const NAMES=' + json.dumps(names) + ';' + (SEED.replace("'Autor '+i%40", WRITERS) if PART == 'autores' else SEED))
     except (EOFError, ConnectionError):  # al estrenar el emulador, Android reinicia los servicios de Google y cierra las apps que los usan
         sh(f'pm clear {PKG}')
         if again:
@@ -1393,8 +1397,31 @@ def marks(seed):
     at = see(by()[names[0]]['author'], 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'Aurelio Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
     hold(names[1]); pick_chip('Editar datos'); time.sleep(1); at = see(by()[names[1]]['author'], 5, True); sh(f'input tap {at[0]} {at[1]}'); time.sleep(1); clear(); sh("input text 'A. Prado'"); time.sleep(1); tap('Guardar', exact=True); time.sleep(1)
     ok([by()[n]['author'] for n in names] == ['Aurelio Prado', 'A. Prado'], 'dos escritos distinto', [by()[n]['author'] for n in names])
-    section('Autores'); ok(see('parecen el mismo', 15), 'avisa de que parecen el mismo', seen()); shot('198-autores'); tap('Ver', exact=True); time.sleep(1); shot('199-juntar'); at = [(x, y) for t, x, y in screen() if t == 'Aurelio Prado'][-1]; sh(f'input tap {at[0]} {at[1]}'); ok(until(lambda: [by()[n]['author'] for n in names] == ['Aurelio Prado'] * 2, 8), 'y los junta', [by()[n]['author'] for n in names])
+    section('Autores'); ok(see('escrito de varias formas', 15), 'avisa de que parecen el mismo', seen()); shot('198-autores'); tap('Ver', exact=True); time.sleep(1); shot('199-juntar'); tap('Juntar', exact=True); ok(until(lambda: [by()[n]['author'] for n in names] == ['Aurelio Prado'] * 2, 8), 'y los junta', [by()[n]['author'] for n in names])
     ok(pid() == was, 'sin cerrarse')
+
+
+def writers(seed):
+    """Autores: fechas, nombres partidos y muchas formas del mismo, con cientos de autores y sin gastar memoria."""
+    import threading
+    seen = lambda: [t for t, *_ in screen()][:45]; was = pid()
+    who = lambda: {b['id'][-3:]: b.get('author') for b in rec('books', lambda b: b['id'].startswith('x') and b['id'][-3:] >= '590')}; peak = [0]; stop = threading.Event()
+    def watch():
+        while not stop.is_set():
+            m = re.search(r'TOTAL(?: PSS:)?\s+(\d+)', sh(f'dumpsys meminfo {PKG}', check=False)); peak[0] = max(peak[0], int(m[1]) // 1024 if m else 0); time.sleep(1)
+    t = threading.Thread(target=watch, daemon=True); t.start()
+    ok(until(lambda: not any(ch.isdigit() for a in who().values() for ch in a), 60), 'las fechas dejan de ser autores', who()); now = who(); print('     ', now)
+    ok(now['590'] == 'Fyodor Dostoyevsky' and now['597'] == 'Fyodor Dostoevsky' and now['599'] == 'Fjodor Dostojewski', 'y los nombres partidos por la coma se arreglan', now)
+    section('Autores'); ok(see('escrito de varias formas', 30), 'reconoce al autor en todas sus formas', seen()); shot('200-autores'); ok(see('Volver a buscar', 2, True), 'hay un botón para volver a buscar', seen())
+    tap('Ver', exact=True); time.sleep(2); shot('201-formas'); ok(sum('osto' in x or 'осто' in x for x in seen()) >= 6 and see('Quedará como', 2), 'van todas en un grupo', seen()); time.sleep(3)
+    for _ in range(3):
+        if see('Juntar', 1, True): break
+        sh('input swipe 540 1900 540 900 300'); time.sleep(1)
+    tap('Juntar', exact=True); ok(until(lambda: len(set(a for a in who().values() if a)) == 1, 20), 'se juntan de una vez', who()); time.sleep(4); shot('202-juntados')
+    tap('Deshacer', exact=True) if see('Deshacer', 1, True) else None; time.sleep(4); print('     ', 'tras deshacer:', len(set(who().values())))
+    for _ in range(2): sh('input keyevent 4') if see('Son distintos', 1, True) else None; time.sleep(1)
+    section('Autores'); tap('Volver a buscar', exact=True); time.sleep(1); shot('203-volver'); ok(see('Por internet, en', 3) and see('Repasar los nombres', 2), 'deja elegir cómo', seen()); tap('Repasar los nombres'); time.sleep(6); shot('204-repasado')
+    stop.set(); t.join(20); ok(0 < peak[0] < 600, 'sin gastar memoria de más', f'{peak[0]} MB'); print('      memoria máxima:', peak[0], 'MB'); ok(pid() == was, 'sin cerrarse')
 
 
 def hold(name):
@@ -1502,6 +1529,8 @@ def main():
             step(veiled, seed)
         elif PART == 'simbolos':
             step(marks, seed)
+        elif PART == 'autores':
+            step(writers, seed)
         elif PART == 'tareas':
             step(tasks, seed)
         elif PART == 'series':

@@ -14,7 +14,33 @@ class FichasTest {
     @Test fun `el mismo autor escrito distinto`() {
         for ((x, y) in listOf("Gabriel García Márquez" to "Gabriel Garcia Marquez", "Gabriel García Márquez" to "G. García Márquez", "J. R. R. Tolkien" to "John Ronald Reuel Tolkien", "J.R.R. Tolkien" to "J. R. R. Tolkien", "Miguel de Cervantes" to "Cervantes, Miguel", "Gabriel García" to "Gabriel García Márquez")) { assertTrue(samePerson(x, y), "$x / $y"); assertTrue(samePerson(y, x)) }
         for ((x, y) in listOf("Isabel Allende" to "Salvador Allende", "Ana María Matute" to "Ana Matute López", "Cervantes" to "Miguel de Cervantes", "J. K. Rowling" to "J. R. R. Tolkien", "Alejandro Dumas" to "Alejandro Casona", "Autor 1" to "Autor 10", "Grupo 3" to "Grupo 4", "" to "")) assertEquals(false, samePerson(x, y), "$x / $y")
+        for ((x, y) in listOf("Fyodor Dostoevsky" to "Fiódor Dostoyevski", "Fyodor Dostoevsky" to "Fedor Dostoievski", "Fyodor Dostoevsky" to "Fjodor Dostojewskij", "Fiódor Mijáilovich Dostoyevski" to "Fyodor Mikhailovich Dostoevsky", "F. M. Dostoievsky" to "Fédor Dostoïevski", "Fyodor Dostoevsky" to "Фёдор Михайлович Достоевский", "Antón Chéjov" to "Anton Chekhov", "Anton Tschechow" to "Anton Chekhov", "León Tolstói" to "Leo Tolstoy", "Lev Tolstoj" to "León Tolstói", "Julio Verne" to "Jules Verne", "Karl Marx" to "Carlos Marx", "Nikolái Gógol" to "Nikolai Gogol", "DOSTOYEVSKY, Fyodor" to "Fiodor Dostoievski")) assertTrue(samePerson(x, y), "$x / $y")
+        for ((x, y) in listOf("Marie Curie" to "Mario Curie", "Ana Marín" to "Ana Martín", "Juan García" to "José García", "Fyodor Dostoevsky" to "Fyodor Sologub", "Leo Tolstoy" to "Alexei Tolstoy", "Stephen King" to "Owen King")) assertFalse(samePerson(x, y), "$x / $y")
         assertEquals(listOf("GM", "JT", "MC", "H", "?"), listOf("Gabriel García Márquez", "J. R. R. Tolkien", "Miguel de Cervantes", "Homero", "—").map(::initials))
+    }
+    @Test fun `las fechas y las comas de los catalogos`() {
+        for ((x, y) in listOf("Dostoyevsky, Fyodor, 1821-1881" to "Fyodor Dostoyevsky", "Dostoyevsky, Fyodor, 1821-1881, Garnett, Constance, 1861-1946" to "Fyodor Dostoyevsky, Constance Garnett", "Dostoyevsky, Fyodor, Garnett, Constance" to "Fyodor Dostoyevsky, Constance Garnett", "García Márquez, Gabriel, 1927-" to "Gabriel García Márquez", "Fyodor Dostoevsky (1821-1881)" to "Fyodor Dostoevsky",
+            "Fyodor Dostoevsky 1821-1881" to "Fyodor Dostoevsky", "Fyodor Dostoevsky, 11 de noviembre de 1821" to "Fyodor Dostoevsky", "1866" to "", "1821-1881" to "", "2010-05-03" to "", "Homero, siglo VIII a. C." to "Homero", "King, Stephen, 1947-, author" to "Stephen King", "Fyodor Dostoevsky, Fyodor" to "Fyodor Dostoevsky", "Dostoevsky, Fyodor" to "Fyodor Dostoevsky", "Fyodor Dostoevsky, Dostoyevski" to "Fyodor Dostoevsky",
+            "Martin Luther King, Jr." to "Martin Luther King Jr.", "Ana Ruiz, Luis Gil" to "Ana Ruiz, Luis Gil", "Ruiz, Ana; Gil, Luis" to "Ana Ruiz, Luis Gil", "José Ortega y Gasset" to "José Ortega y Gasset", "Ana Ruiz, Luis Gil y Eva Sanz" to "Ana Ruiz, Luis Gil, Eva Sanz", "村上春樹" to "村上春樹", "Homero" to "Homero", "" to "")) assertEquals(y, people(x), x)
+        // lo que escribió el usuario no se da la vuelta, pero las fechas y los trozos sobran igual
+        assertEquals("Platón, Homero", people("Platón, Homero", false)); assertEquals("Fyodor Dostoevsky", people("Fyodor Dostoevsky, Fyodor, 1821-1881", false))
+        for (x in listOf("Fyodor Dostoevsky", "Gabriel García Márquez, Mario Vargas Llosa", "J. R. R. Tolkien")) assertEquals(x, people(people(x)))
+    }
+    @Test fun `todas las formas de un autor van juntas`() {
+        fun f(n: String, vararg t: String) = Firma(n, t.toList())
+        fun names(l: List<Firma>, no: Set<String> = emptySet()) = circles(l, no).map { g -> g.map { it.name } }
+        val l = listOf(f("Fyodor Dostoevsky", "Crimen y castigo", "El idiota"), f("Fiódor Dostoyevski", "Los demonios"), f("Dostoevsky", "Noches blancas"), f("Fyodor", "El idiota"), f("Фёдор Достоевский", "Игрок"), f("Ana Ruiz", "Uno"), f("Homero", "Ilíada"))
+        val g = names(l).single(); assertEquals("Fyodor Dostoevsky", g[0]); assertEquals(setOf("Fyodor Dostoevsky", "Fiódor Dostoyevski", "Dostoevsky", "Fyodor", "Фёдор Достоевский"), g.toSet())
+        assertEquals(4, names(l.map { if (it.name == "Fyodor") f("Fyodor", "Otro libro") else it }).single().size, "un nombre de pila suelto no basta")
+        assertEquals(3, names(l, setOf(pairOf("Fyodor Dostoevsky", "Dostoevsky"), pairOf("Fyodor Dostoevsky", "Fyodor"))).single().size)
+        assertEquals(emptyList(), names(listOf(f("Juan García"), f("José García"), f("J. García"), f("García")))); assertEquals(emptyList(), names(listOf(f("Homero"), f("Platón"), f("Autor 1"), f("Autor 10"))))
+        val many = (0 until 800).map { f("Nombre${it / 26 / 26}x Apellido${'a' + it % 26}${'a' + it / 26 % 26}z", "t$it") }; val t = System.nanoTime(); circles(many); assertTrue((System.nanoTime() - t) / 1_000_000 < 4000, "800 autores")
+        assertEquals("Fyodor Dostoevsky", inLatin("Фёдор Михайлович Достоевский", listOf("F. M. Dostoevsky", "Fyodor Dostoevsky", "DOSTOEVSKY", "Andrew MacAndrew", "Fyodor Dostoevsky", "Fiodor Dostoievski"))); assertEquals("村上春樹", inLatin("村上春樹", listOf("Haruki Murakami")))
+    }
+    @Test fun `se acuerda de los nombres elegidos`() {
+        val s = MemoryStore(); learn(s, "F. Dostoievski", "Fiódor Dostoyevski"); assertEquals("Fiódor Dostoyevski, Ana", called("F. Dostoievski, Ana", aliasesOf(s)))
+        val back = learn(s, "Fiódor Dostoyevski", "Fyodor Dostoevsky"); assertEquals(mapOf("F. Dostoievski" to "Fyodor Dostoevsky", "Fiódor Dostoyevski" to "Fyodor Dostoevsky"), aliasesOf(s)); back(); assertEquals(mapOf("F. Dostoievski" to "Fiódor Dostoyevski"), aliasesOf(s))
+        learn(s, "Fyodor", "Fyodor Dostoevsky"); assertEquals(1, aliasesOf(s).size); learn(s, "Fiódor Dostoyevski", "F. Dostoievski"); assertEquals(mapOf("Fiódor Dostoyevski" to "F. Dostoievski"), aliasesOf(s).filterKeys { it != "F. Dostoievski" }); assertEquals("F. Dostoievski", called("F. Dostoievski", aliasesOf(s)))
     }
     @Test fun nadie() {
         for (x in listOf("Administrador", "Un-named", "12345", "user123", "HP", "www.ejemplo.com", "ana@correo.es", "Adobe InDesign CS5", "PScript5.dll", "0", "?", "calibre", "Usuario de Windows", "tesis.doc", "DESKTOP-4F2K1")) assertTrue(isNobody(x), x)

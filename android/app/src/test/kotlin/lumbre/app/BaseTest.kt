@@ -174,7 +174,8 @@ class BaseTest {
             // otra vez, como tras cerrar la app: sigue con lo que faltaba. Uno se oculta antes: por ese no se pregunta
             fail.set(false); asked.clear(); app.lib.update("Marea baja", "priv" to j(true)); val g = lumbre.app.ui.Fichas(app) { OpenLibrary(base) }; assertEquals(3, g.left.size); g.go(); wait { g.left.isEmpty() && !g.busy }
             assertEquals(listOf("Luna llena" to "Ana Soler", "Viento norte" to "Ana Soler"), g.found.map { it.book to it.now }); assertTrue(asked.none { "Marea" in it }); assertEquals("", db.get("books", "Luna llena")!!.str("author"))
-            assertEquals(2, lumbre.app.ui.Fichas(app).found.size); g.drop(g.found); assertEquals(0, lumbre.app.ui.Fichas(app).found.size)
+            db.put("books", book("s1", "title" to j("Suelto"), "author" to j("Soler"))); db.put("books", book("s2", "title" to j("Otro"), "author" to j("Anna Soler"))); db.put("books", book("s3", "title" to j("Tercero"), "author" to j("Anna Soler")))
+            val h = lumbre.app.ui.Fichas(app) { OpenLibrary(base) }; assertEquals(2, h.found.size); h.drop(h.found); h.add(listOf("s1", "s2"), "autores otra vez"); wait { h.left.isEmpty() && !h.busy }; assertEquals(listOf(Triple("s1", "Anna Soler", true)), h.found.map { Triple(it.book, it.now, it.on) }); h.drop(h.found); g.found.let { l -> assertEquals(2, l.size) }; g.drop(g.found); assertEquals(0, lumbre.app.ui.Fichas(app).found.size)
         } finally { web.close(); for (b in db.items()) db.tombstone("books", b.id) }
     }
     @Config(sdk = [28], application = Lumbre::class) @Test fun `la cola se guarda y no repite`() {
@@ -203,7 +204,19 @@ class BaseTest {
             back(); assertEquals(listOf("[Uno, Dos]", "[Dos]", "[Uno]"), listOf("r1", "r2", "r3").map { f(it, "cols") }); assertEquals(markId("cols", "Uno"), marksOf(db).keys.single())
             assertEquals(listOf("M. Cervantes" to "Miguel de Cervantes"), lumbre.app.ui.twins(db.items(), emptySet()).map { (a, b) -> listOf(a.name, b.name).sorted().let { it[0] to it[1] } })
             lumbre.app.ui.renameGroup(app, "authors", "M. Cervantes", "Miguel de Cervantes"); assertEquals(listOf("Miguel de Cervantes, Ana", "Miguel de Cervantes", "M. Cervantes"), listOf("r1", "r2", "r3").map { f(it, "author") }); assertEquals(0, lumbre.app.ui.twins(db.items(), emptySet()).size)
-        } finally { for (b in db.items()) db.tombstone("books", b.id); for (m in marksOf(db).keys) db.tombstone("prefs", m) }
+        } finally { for (b in db.items()) db.tombstone("books", b.id); for (m in marksOf(db).keys + aliasesOf(db).keys.map { "alias:$it" }) db.tombstone("prefs", m) }
+    }
+    @Config(sdk = [28], application = Lumbre::class) @Test fun `las formas de un autor se juntan de una vez y se recuerdan`() {
+        val app = ApplicationProvider.getApplicationContext<Lumbre>(); val db = app.db; val who = { id: String -> db.get("books", id)!!.str("author") }
+        try {
+            // lo que dejaban las versiones anteriores
+            for ((id, a, own) in listOf(Triple("d1", "Dostoyevsky, Fyodor, 1821-1881", false), Triple("d2", "Fyodor Dostoevsky, Fyodor, 1821-1881", true), Triple("d3", "1866", false), Triple("d4", "Fiódor Dostoievski", false), Triple("d5", "Dostoevsky", false), Triple("d6", "Platón, Homero", true), Triple("d7", "Ana Ruiz, Homero", false)))
+                db.put("books", book(id, "author" to j(a), "name" to j(if (id == "d3") "Crimen y castigo - Fedor Dostoievski.epub" else "$id.epub"), "own" to j(own), "title" to j(if (id == "d3") "Crimen y castigo" else "Libro $id")))
+            assertEquals(3, app.lib.cleanNames()); assertEquals(listOf("Fyodor Dostoyevsky", "Fyodor Dostoevsky", "Fedor Dostoievski", "Fiódor Dostoievski", "Dostoevsky", "Platón, Homero", "Ana Ruiz, Homero"), (1..7).map { who("d$it") }); assertEquals(0, app.lib.cleanNames())
+            val c = lumbre.app.ui.twins(db.items(), emptySet()).single(); assertEquals(5, c.size)
+            val back = lumbre.app.ui.joinAuthors(app, c.map { it.name }, "Fiódor Dostoyevski"); assertEquals(setOf("Fiódor Dostoyevski"), (1..5).map { who("d$it") }.toSet()); assertEquals(0, lumbre.app.ui.twins(db.items(), emptySet()).size); assertEquals("Fiódor Dostoyevski", called("Fedor Dostoievski", aliasesOf(db))); assertEquals("Dostoevsky", called("Dostoevsky", aliasesOf(db)))
+            back(); assertEquals(listOf("Fyodor Dostoyevsky", "Dostoevsky"), listOf(who("d1"), who("d5"))); assertEquals(0, aliasesOf(db).size)
+        } finally { for (b in db.items()) db.tombstone("books", b.id); for (a in aliasesOf(db).keys) db.tombstone("prefs", "alias:$a") }
     }
     @Test fun `marcar varios`() {
         val e = lumbre.app.ui.Eleccion(); e.all = listOf(listOf("a"), listOf("b", "c"), listOf("d"), listOf("e")); e.hold(e.all[0]); assertEquals(setOf("a"), e.ids.toSet())

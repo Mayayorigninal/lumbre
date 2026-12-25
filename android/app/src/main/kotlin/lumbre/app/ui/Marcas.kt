@@ -33,6 +33,7 @@ import lumbre.app.datos.BY_NAME
 import lumbre.app.datos.Item
 import lumbre.app.datos.fold
 import lumbre.nucleo.*
+import kotlinx.coroutines.sync.withLock
 
 // Series, colecciones, autores, formatos y carpetas: cómo se ve la lista y lo que representa a cada una (nucleo/Caratulas.kt).
 
@@ -182,7 +183,8 @@ fun renameGroup(app: lumbre.app.Lumbre, kind: String, from: String, to: String):
         else -> { val l = b.author.split(", "); if (from in l) { was += b.id to arrayOf("author" to j(b.author)); app.lib.update(b.id, "author" to j(swap(l).joinToString(", ")), "own" to j(true)) } }
     }
     val moved = moveMark(db, kind, from, to)
-    ; { db.batch { for ((id, v) in was) app.lib.update(id, *v); if (moved) moveMark(db, kind, to, from) } }
+    val forget = if (kind == "authors") learn(db, from, to) else null // los libros que lleguen después, también
+    ; { db.batch { for ((id, v) in was) app.lib.update(id, *v); if (moved) moveMark(db, kind, to, from); forget?.invoke() } }
 }
 private fun Estado.rename(kind: String, from: String, to: String, said: String) = task { val back = io { renameGroup(app, kind, from, to) }; if (group == from) group = to; prefs.forget(); undo(said) { back(); scope.run { prefs.forget() } } }
 fun Estado.renameSheet(kind: String, name: String) = task {
@@ -192,22 +194,45 @@ fun Estado.renameSheet(kind: String, name: String) = task {
     rename(kind, name, to, if (there) "Juntados en «$to»" else "Ahora se llama «$to»")
 }
 
-/** Autores que parecen el mismo, escritos distinto: primero el que tiene más libros. */
-fun twins(l: List<Item>, not: Set<String>): List<Pair<Grupo, Grupo>> {
-    val gs = groupsOf(l, SECTIONS.filterNotNull().first { it.id == "authors" }, "", "count", false).filter { it.name != NOBODY }
-    return gs.flatMapIndexed { i, a -> gs.drop(i + 1).filter { pairKey(a.name, it.name) !in not && samePerson(a.name, it.name) }.map { a to it } }
+/** Autores que parecen el mismo, con todas sus formas juntas y la mejor escrita primero. */
+fun twins(l: List<Item>, not: Set<String>): List<List<Grupo>> {
+    val gs = groupsOf(l, SECTIONS.filterNotNull().first { it.id == "authors" }, "", "count", false).filter { it.name != NOBODY }.associateBy { it.name }
+    return circles(gs.values.map { g -> Firma(g.name, g.items.map { it.title }) }, not).map { c -> c.map { gs.getValue(it.name) } }
 }
-private fun pairKey(a: String, b: String) = listOf(a, b).sorted().joinToString("|")
+/** Todos pasan a llamarse `to`. Devuelve cómo deshacerlo. */
+fun joinAuthors(app: lumbre.app.Lumbre, names: List<String>, to: String): () -> Unit = app.db.batch { val back = names.filter { it != to }.map { renameGroup(app, "authors", it, to) }; { app.db.batch { back.asReversed().forEach { it() } } } }
 private fun Estado.notSame() = (db.local("noSame") as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNullTo(HashSet()) { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+/** Un solo cálculo a la vez, y no uno por cada libro que cambia. */
+private val ONE = kotlinx.coroutines.sync.Mutex()
+suspend fun <T> Estado.calm(f: () -> T): T { kotlinx.coroutines.delay(300); return ONE.withLock { io { f() } } }
+/** Vuelve a mirar los nombres, también los que el usuario dijo que eran distintos. No pregunta a nadie. */
+fun Estado.checkNames() = task {
+    val n = io { db.setLocal("noSame", null); lib.cleanNames() }; prefs.forget(); val left = calm { twins(db.items(), emptySet()).size }
+    toast(listOfNotNull(if (n > 0) "Arreglados: ${few(n, "libro", "libros")}" else null, if (left > 0) "Por revisar: ${few(left, "autor", "autores")}" else null).joinToString(" · ").ifEmpty { "Los nombres están bien: nada que arreglar" })
+}
 @Composable
 fun TwinsCard(s: Estado) {
-    val all = s.items ?: return; var turn by remember { mutableIntStateOf(0) }; val found by produceState(emptyList<Pair<Grupo, Grupo>>(), all, turn) { value = s.io { twins(all, s.notSame()) } }; if (found.isEmpty()) return
+    val all = s.items ?: return; val v = s.prefs.version.intValue; var found by remember { mutableStateOf(emptyList<List<Grupo>>()) }
+    LaunchedEffect(all, v) { found = s.calm { twins(all, s.notSame()) } }; if (found.isEmpty()) return
     Surface(color = pal.card, shape = MaterialTheme.shapes.medium) { Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(if (found.size == 1) "Dos autores parecen el mismo" else "${found.size} parejas de autores parecen la misma persona", fontWeight = FontWeight.SemiBold); Small("Por cómo están escritos. Nada se junta sin que lo digas.") }
-        Main("Ver") { s.sheet("¿Son el mismo autor?", lazy = true) { val now by produceState(found, s.items, turn) { value = s.io { twins(s.items.orEmpty(), s.notSame()) } }
-            if (now.isEmpty()) Text("No queda ninguno por revisar.", Modifier.padding(20.dp), pal.mut) else LazyColumn(contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 24.dp)) { items(now, { pairKey(it.first.name, it.second.name) }) { (a, b) -> Column(Modifier.padding(vertical = 10.dp), Arrangement.spacedBy(6.dp)) {
-                Small("Toca el nombre con el que se queda:"); for ((x, y) in listOf(a to b, b to a)) Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(pal.bg).clickable { s.rename("authors", y.name, x.name, "Juntados en «${x.name}»") }.padding(14.dp, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Text(x.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Small(few(x.items.size, "libro", "libros")) }
-                TextButton({ s.task { s.io { s.db.setLocal("noSame", j(s.notSame() + pairKey(a.name, b.name))) }; turn++ } }) { Text("Son distintos") }; HorizontalDivider(color = pal.line)
-            } } } } }
+        Column(Modifier.weight(1f)) { Text(if (found.size == 1) "Un autor está escrito de varias formas" else "${found.size} autores están escritos de varias formas", fontWeight = FontWeight.SemiBold); Small("Nada se junta sin que lo digas.") }
+        Main("Ver") { s.sheet("¿Son la misma persona?", lazy = true) {
+            if (found.isEmpty()) Text("No queda ninguno por revisar.", Modifier.padding(20.dp), pal.mut) else LazyColumn(contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, 24.dp)) { items(found, { c -> c.map { it.name }.sorted().joinToString("|") }) { c -> Circle(s, c) { found = found - setOf(c) } } }
+        } }
     } }
+}
+@Composable
+private fun Circle(s: Estado, c: List<Grupo>, done: () -> Unit) {
+    val off = remember { mutableStateMapOf<String, Unit>() }; var name by remember { mutableStateOf(c[0].name) }; val on = c.filter { it.name !in off }
+    Column(Modifier.padding(vertical = 10.dp), Arrangement.spacedBy(4.dp)) {
+        for (g in c) Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(pal.bg).clickable { if (g.name in off) off.remove(g.name) else off[g.name] = Unit }.padding(12.dp, 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Checkbox(g.name !in off, null); Column(Modifier.weight(1f)) { Text(g.name, fontWeight = FontWeight.SemiBold); Small(g.items.take(3).joinToString(" · ") { it.title }, lines = 1) }; Small(few(g.items.size, "libro", "libros"))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) { Small("Quedará como «$name»", Modifier.weight(1f)); TextButton({ s.menu("Cómo se llamará", c.map { g -> Option("user", g.name, g.name == name) { name = g.name } } + Option("edit", "Escribir otro nombre") { s.task { s.prompt("Cómo se llamará", name, label = "Autor") { if (it.isEmpty()) "Escribe un nombre" else null }?.let { name = it } } }) }) { Text("Cambiar") } }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Main("Juntar", enabled = on.size > 1) { done(); val l = on.map { it.name }; s.task { val back = s.io { joinAuthors(s.app, l, name) }; s.prefs.forget(); s.undo("Juntados en «$name»") { back(); s.scope.run { s.prefs.forget() } } } }
+            TextButton({ done(); s.task { s.io { s.db.setLocal("noSame", j(s.notSame() + c.flatMapIndexed { i, a -> c.drop(i + 1).map { pairOf(a.name, it.name) } })) } } }) { Text("Son distintos") }
+        }
+        HorizontalDivider(Modifier.padding(top = 10.dp), color = pal.line)
+    }
 }

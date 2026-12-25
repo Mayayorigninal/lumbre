@@ -17,7 +17,7 @@ private val WEB = Regex("https?:|www\\.|\\w@\\w|\\.(com|org|net|es|info|ru|io|me
 /** ¿Es algo que no puede ser el nombre de quien lo escribió? */
 fun isNobody(a: String): Boolean {
     val t = a.trim(); if (t.isEmpty()) return false; val b = bareTitle(t); val letters = t.count(Char::isLetter); val digits = t.count(Char::isDigit)
-    return b in NOBODY || letters < 2 && t.none { it.code > 0x2e80 } || digits > letters || digits > 0 && !t.contains(' ') || WEB.containsMatchIn(t) || PROGRAM.containsMatchIn(t) || Regex("^(user|usuario|pc|desktop|laptop|admin)[-_ ]?\\w*\\d", RegexOption.IGNORE_CASE).containsMatchIn(t)
+    return b in NOBODY || isDate(t) || letters < 2 && t.none { it.code > 0x2e80 } || digits > letters || digits > 0 && !t.contains(' ') || WEB.containsMatchIn(t) || PROGRAM.containsMatchIn(t) || Regex("^(user|usuario|pc|desktop|laptop|admin)[-_ ]?\\w*\\d", RegexOption.IGNORE_CASE).containsMatchIn(t)
 }
 /** Un título que puso el programa y no una persona: «Microsoft Word - tesis.doc», «untitled», «0001.pdf»… */
 fun isNoTitle(x: String): Boolean {
@@ -31,12 +31,6 @@ private val LINK = setOf("de", "del", "la", "las", "los", "y", "e", "i", "van", 
 fun person(a: String): String {
     val t = a.trim().trimEnd(',', ';').replace(Regex("\\s+"), " "); val p = t.split(",").map(String::trim)
     return if (p.size == 2 && p.all { it.isNotEmpty() && it.split(" ").size <= 3 } && p.any { it.split(" ").size == 1 } && !Regex("(?i)^(jr|sr|phd|md|ii|iii)\\.?$").matches(p[1])) "${p[1]} ${p[0]}" else t
-}
-/** Varias personas en un mismo texto, separadas por «;», «&», « y »… */
-fun people(a: String): String {
-    val t = a.replace(Regex("\\[[^\\]]*]|\\((ed|eds|coord|trad|dir|author|autor)[^)]*\\)", RegexOption.IGNORE_CASE), " ").trim()
-    val l = if (Regex("[;|]").containsMatchIn(t)) t.split(Regex("[;|]")) else if (Regex(" (&|and|y|with|con) ").containsMatchIn(t)) t.split(Regex(" (?:&|and|y|with|con) ")).takeIf { p -> p.all { isPerson(person(it)) } } ?: listOf(t) else listOf(t)
-    return l.map(::person).filter { it.isNotEmpty() && !isNobody(it) }.distinct().joinToString(", ")
 }
 /** ¿Parece el nombre de una persona? De dos a cinco palabras con mayúscula inicial, sin números. */
 fun isPerson(t: String): Boolean {
@@ -166,19 +160,19 @@ fun isbnOf(f: File, format: String): String? = runCatching { when (format) {
 } }.getOrNull()
 
 /** Un libro según Open Library. `like`: cuánto se parece a lo que se buscaba. */
-class Ficha(val title: String, val author: String, val series: String, val pos: String, val year: Int, val cover: Long, val like: Double)
+class Ficha(val title: String, /** El primero es el del libro; a veces siguen sus traductores. */ val author: String, val series: String, val pos: String, val year: Int, val cover: Long, val like: Double)
 /** Solo se pregunta cuando el usuario lo pide, y solo se envía el ISBN o el título y el autor. Admite una petición por segundo a quien no se identifica. */
 class OpenLibrary(private val base: String = "https://openlibrary.org") {
     private var last = 0L
     private fun ask(vararg p: Pair<String, String>): List<JsonObject> {
         synchronized(this) { val w = last + 1100 - System.currentTimeMillis(); if (w > 0) Thread.sleep(w); last = System.currentTimeMillis() }
-        val u = "$base/search.json".toHttpUrl().newBuilder().apply { for ((k, v) in p) addQueryParameter(k, v); addQueryParameter("fields", "title,author_name,first_publish_year,cover_i,series_name,series_position"); addQueryParameter("limit", "6") }.build()
+        val u = "$base/search.json".toHttpUrl().newBuilder().apply { for ((k, v) in p) addQueryParameter(k, v); addQueryParameter("fields", "title,author_name,author_alternative_name,first_publish_year,cover_i,series_name,series_position"); addQueryParameter("limit", "6") }.build()
         return HTTP.newCall(Request.Builder().url(u).header("User-Agent", "Lumbre").build()).execute().use { r ->
             if (r.code == 429) throw Exception("Open Library pide esperar un poco. Vuelve a intentarlo dentro de unos minutos."); if (!r.isSuccessful) throw Exception("Open Library no responde (${r.code})")
             (JSON.parseToJsonElement(r.body!!.string()) as JsonObject).objs("docs")
         }
     }
-    private fun read(o: JsonObject, like: Double) = Ficha(o.str("title") ?: "", o.strs("author_name").take(3).joinToString(", "), one(o, "series_name"), one(o, "series_position"), o.long("first_publish_year").toInt(), o.long("cover_i"), like)
+    private fun read(o: JsonObject, like: Double) = Ficha(o.str("title") ?: "", o.strs("author_name").take(3).map { inLatin(it.replace(", ", " "), o.strs("author_alternative_name")) }.joinToString(", "), one(o, "series_name"), one(o, "series_position"), o.long("first_publish_year").toInt(), o.long("cover_i"), like)
     private fun one(o: JsonObject, k: String) = o.strs(k).firstOrNull() ?: o.str(k) ?: ""
     fun find(isbn: String?, title: String, author: String): Ficha? {
         if (isbn != null) ask("isbn" to isbn).firstOrNull()?.let { return read(it, 1.0) }
@@ -186,21 +180,6 @@ class OpenLibrary(private val base: String = "https://openlibrary.org") {
         val l = ask(*listOfNotNull("title" to t, author.takeIf { it.isNotEmpty() }?.let { "author" to it.substringBefore(",") }).toTypedArray())
         // el subtítulo cuenta: se compara con y sin él
         fun like(x: String) = maxOf(likeness(title, x), likeness(title.substringBefore(":"), x.substringBefore(":")) * .95)
-        return l.map { read(it, like(it.str("title") ?: "")) }.filter { it.like >= .85 && it.author.isNotEmpty() && (author.isEmpty() || it.author.split(", ").any { a -> sameWho(a, author) }) }.maxByOrNull { it.like }?.takeIf { b -> author.isNotEmpty() || l.count { like(it.str("title") ?: "") >= .85 && it.strs("author_name").firstOrNull() != b.author.substringBefore(", ") } == 0 } // sin autor, y con dos libros que se llaman igual, no se adivina
+        return l.map { read(it, like(it.str("title") ?: "")) }.filter { it.like >= .85 && it.author.isNotEmpty() && (author.isEmpty() || sameWho(it.author, author)) }.maxByOrNull { it.like }?.takeIf { b -> author.isNotEmpty() || l.count { like(it.str("title") ?: "") >= .85 && it.strs("author_name").firstOrNull() != b.author.substringBefore(", ") } == 0 } // sin autor, y con dos libros que se llaman igual, no se adivina
     }
 }
-/** «J. R. R. Tolkien» y «John Ronald Tolkien» son la misma persona; basta el apellido. */
-fun sameWho(a: String, b: String): Boolean { val x = bareTitle(a).split(" ").filter { it.length > 2 }.toSet(); val y = bareTitle(b).split(" ").filter { it.length > 2 }.toSet(); return x.isNotEmpty() && y.isNotEmpty() && x.any { it in y } }
-
-/** ¿Puede ser la misma persona escrita de otra forma? Más estricto que `sameWho`: sirve para proponer juntar dos autores, no para dar por bueno un dato. */
-fun samePerson(a: String, b: String): Boolean {
-    fun parts(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() && it !in LINKS }
-    val x = parts(a); val y = parts(b); val (less, more) = if (x.size <= y.size) x to y else y to x; if (less.size < 2) return false
-    val left = more.toMutableList(); var whole = 0
-    // primero las palabras enteras; luego, las iniciales con lo que quede
-    val rest = less.filter { w -> if (w.length > 1 && left.remove(w)) { whole++; false } else true }
-    return whole > 0 && rest.all { w -> val i = left.indexOfFirst { w[0].isLetter() && it[0] == w[0] && (it.length == 1 || w.length == 1) }; if (i >= 0) left.removeAt(i); i >= 0 }
-}
-private val LINKS = setOf("de", "del", "la", "las", "los", "y", "van", "von", "der", "da", "do", "dos")
-/** Las letras de un autor sin foto: la del nombre y la del último apellido. */
-fun initials(name: String): String { val w = name.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() && it.lowercase() !in LINKS }; return (if (w.size > 1) "${w.first()[0]}${w.last()[0]}" else w.firstOrNull()?.take(1) ?: "?").uppercase() }

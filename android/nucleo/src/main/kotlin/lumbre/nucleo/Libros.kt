@@ -146,7 +146,7 @@ private fun epub(f: File): Meta = ZipFile(f).use { z ->
     val cover = items.firstOrNull { "cover-image" in it.getAttribute("properties").split(' ') } ?: named("cover").takeIf { it.isNotEmpty() }?.let { id -> items.firstOrNull { it.getAttribute("id") == id } }
         ?: items.firstOrNull { it.getAttribute("media-type").startsWith("image/") && it.getAttribute("id").contains("cover", true) }
     val bytes = cover?.getAttribute("href")?.let { h -> z.read(java.net.URI("x:/" + path.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }.replace(" ", "%20")).resolve(h.replace(" ", "%20")).path.trimStart('/')) }
-    Meta(opf.text("title"), opf.all("creator").map { person(it.textContent) }.filter { it.isNotEmpty() }.joinToString(", "),
+    Meta(opf.text("title"), opf.all("creator").let { l -> val role = { e: org.w3c.dom.Element -> e.getAttribute("opf:role") }; if (l.any { role(it) == "aut" }) l.filter { role(it) in setOf("aut", "") } else l }.map { it.textContent.trim() }.filter { it.isNotEmpty() }.joinToString("; "),
         set?.textContent?.trim() ?: named("calibre:series"), if (set != null) refine(set.getAttribute("id"), "group-position") else named("calibre:series_index").removeSuffix(".0"),
         opf.text("language"), plainText(opf.text("description")), bytes)
 }
@@ -183,7 +183,7 @@ private fun fb2(raw: ByteArray): Meta {
         override fun resolveEntity(p: String?, s: String?) = InputSource(StringReader(""))
     }
     try { SAXParserFactory.newInstance().newSAXParser().parse(InputSource(StringReader(text.trimStart('\uFEFF'))), h) } catch (_: Enough) { } catch (e: org.xml.sax.SAXException) { if (title.isEmpty()) throw e }
-    return Meta(title, authors.filter { it.isNotEmpty() }.joinToString(", "), series, pos, lang, about.toString().trim(), cover)
+    return Meta(title, authors.filter { it.isNotEmpty() }.joinToString("; "), series, pos, lang, about.toString().trim(), cover)
 }
 
 /** Cabecera de MOBI y AZW3: registros EXTH y la imagen de la portada. */
