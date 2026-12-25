@@ -1472,7 +1472,7 @@ def upcoming(seed):
     ok(until(lambda: (rec('mangas', lambda r: r['title'] == 'Ritmo irregular')[0].get('pace') or {}).get('off'), 10), 'guarda lo que dice el usuario'); ok(find('En pausa (2)'), 'y le hace caso', seen())
     chip('Mirar los atrasados'); ok(until(lambda: not see('Mirar los atrasados', 1) and not see('Sin mirar desde', 1), 60), 'mira los atrasados cuando se pide', seen()); shot('237-mirados')
     sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1'); time.sleep(4); shot('238-tumbado'); sh('settings put system user_rotation 0'); time.sleep(3)
-    sh('wm size 1800x2880; wm density 340'); sh('settings put system user_rotation 1'); time.sleep(6); shot('239-tablet'); ok(see('Mes siguiente', 10, True) and see('Son estimaciones', 3), 'en una tablet tumbada, agenda y calendario a la vez', seen())
+    sh('wm size 1800x2880; wm density 340'); sh('settings put system user_rotation 1'); time.sleep(6); tab('Próximos'); time.sleep(3); shot('239-tablet')  # con otra densidad, Android rehace la pantalla y se vuelve al inicio; ok(see('Mes siguiente', 10, True) and see('Son estimaciones', 3), 'en una tablet tumbada, agenda y calendario a la vez', seen())
     sh('wm size reset; wm density reset; settings put system user_rotation 0'); time.sleep(3)
 
 
