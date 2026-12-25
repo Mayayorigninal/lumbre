@@ -209,6 +209,10 @@ class BaseTest {
         val e = lumbre.app.ui.Eleccion(); e.all = listOf(listOf("a"), listOf("b", "c"), listOf("d"), listOf("e")); e.hold(e.all[0]); assertEquals(setOf("a"), e.ids.toSet())
         e.toggle(e.all[1]); assertEquals(3, e.size); assertTrue(e.has(e.all[1])); e.toggle(e.all[1]); assertEquals(setOf("a"), e.ids.toSet())
         e.toggle(e.all[1]); e.hold(e.all[3]); assertEquals(setOf("a", "b", "c", "d", "e"), e.ids.toSet()); e.every(); assertTrue(e.none); assertTrue(!e.has(emptyList())); e.every(); assertEquals(5, e.size)
+        // dos colecciones con los mismos libros, y otra dentro de ellas
+        e.clear(); e.all = listOf(listOf("a", "b"), listOf("a", "b"), listOf("a")); e.groups = listOf("Una", "Dos", "Tres"); val row = { g: String -> lumbre.app.ui.rowOf(g) }
+        e.hold(e.all[0], row("Una")); assertEquals("Una", e.group); assertTrue(!e.has(e.all[1], row("Dos")) && !e.has(e.all[2], row("Tres")) && !e.full); assertEquals(2, e.size)
+        e.toggle(e.all[2], row("Tres")); assertNull(e.group); assertEquals(2, e.size); e.toggle(e.all[0], row("Una")); assertEquals("Tres", e.group); assertEquals(setOf("a"), e.ids.toSet()); e.every(); assertTrue(e.full); e.every(); assertTrue(e.none)
     }
     @Test fun `anade los libros de muestra sin repetirlos`() {
         val dir = File(System.getProperty("muestras")!!); val p = Ajustes(db); val lib = Biblioteca(ApplicationProvider.getApplicationContext(), db, p); p.saveLocal("linkFiles" to j(false))

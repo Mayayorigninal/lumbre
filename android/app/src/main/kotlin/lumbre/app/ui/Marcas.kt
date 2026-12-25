@@ -102,7 +102,7 @@ fun Groups(s: Estado, sec: Sec, all: List<Item>, q: String, nothing: @Composable
     if (view == "full" || view == "brief") Quick(label) { st -> LazyColumn(Modifier.fillMaxSize(), st, contentPadding = bottom()) {
         head?.let { h -> item("cabecera") { h() } }
         items(gs, { "g:${it.name}" }, { view }) { g -> Column(Modifier.background(pal.card)) {
-            Row(Modifier.fillMaxWidth().pick(s, g.ids) { s.group = g.name }.padding(start = 16.dp, end = 4.dp, top = if (view == "full") 12.dp else 6.dp, bottom = if (view == "full") 12.dp else 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().pick(s, g.ids, key = rowOf(g.name)) { s.group = g.name }.padding(start = 16.dp, end = 4.dp, top = if (view == "full") 12.dp else 6.dp, bottom = if (view == "full") 12.dp else 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                 if (view == "full") { face(g, if (round) Modifier.size(64.dp) else Modifier.size(62.dp, 92.dp)); Column(Modifier.weight(1f)) {
                     Text(g.name, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 21.sp); Small(countOf(g))
                     Small(if (sec.id == "series") g.items.map { it.author }.filter { it.isNotEmpty() }.distinct().take(2).joinToString(" · ") else g.items.take(4).joinToString(" · ") { it.title }, lines = 1); Bar(g.progress, Modifier.padding(top = 7.dp))
@@ -116,7 +116,7 @@ fun Groups(s: Estado, sec: Sec, all: List<Item>, q: String, nothing: @Composable
         } }
     } } else QuickGrid(label) { st -> LazyVerticalGrid(gridOf(columns(s, "groupCols"), if (view == "grid") 104.dp else 112.dp), Modifier.fillMaxSize(), st, contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, bottom().calculateBottomPadding()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         head?.let { h -> item("cabecera", { GridItemSpan(maxLineSpan) }) { h() } }
-        items(gs, { "g:${it.name}" }, contentType = { view }) { g -> Column(Modifier.pick(s, g.ids) { s.group = g.name }, horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
+        items(gs, { "g:${it.name}" }, contentType = { view }) { g -> Column(Modifier.pick(s, g.ids, key = rowOf(g.name)) { s.group = g.name }, horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
             if (round) face(g, Modifier.fillMaxWidth().aspectRatio(1f)) else Box { face(g, Modifier.fillMaxWidth().aspectRatio(2f / 3))
                 // sin texto debajo, el nombre va encima: un símbolo solo no dice cuál es
                 if (view == "grid") Text(g.name, Modifier.align(Alignment.BottomStart).fillMaxWidth().clip(MaterialTheme.shapes.extraSmall).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD000000)))).padding(8.dp, 22.dp, 8.dp, 7.dp), Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp) }
@@ -133,8 +133,7 @@ fun Estado.markMenu(kind: String, name: String) = menu(name, listOf(Option("pale
 /** Lo mismo, desde la barra de selección, cuando lo marcado es un solo grupo entero. */
 @Composable
 fun GroupActions(s: Estado, sec: Sec) {
-    val p = s.picked; if (sec.id !in MARKED || p.groups.isEmpty()) return; val i = p.groups.indices.singleOrNull { p.has(p.all[it]) } ?: return
-    if (p.size != p.all[i].size || p.groups[i] == NOBODY) return; val name = p.groups[i]
+    val p = s.picked; if (sec.id !in MARKED) return; val name = p.group ?: return; if (name == NOBODY) return
     Chip(faceName(sec.id), icon = "palette") { p.clear(); s.markSheet(sec.id, name) }; Chip("Cambiar el nombre", icon = "edit") { p.clear(); s.renameSheet(sec.id, name) }
 }
 private fun Estado.mark(f: () -> Unit) = task { io(f); prefs.forget() }

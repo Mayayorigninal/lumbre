@@ -46,32 +46,38 @@ import lumbre.nucleo.*
 
 /** Lo marcado: ids de libros o de mangas, o direcciones en una fuente y en el dispositivo. Se vacía al cambiar de pantalla. */
 class Eleccion {
-    private val on = mutableStateMapOf<String, Unit>()
+    // por filas y no por libros: dos colecciones pueden compartirlos, y marcar una no marca la otra
+    private val on = mutableStateMapOf<String, List<String>>()
     /** Lo que se ve ahora, en orden; cada fila o carátula puede valer por varios (una serie, por todos sus libros). */
     var all: List<List<String>> = emptyList(); set(v) { field = v; groups = emptyList() }
     /** Si cada uno es una serie, colección o autor, cómo se llama. */
     var groups: List<String> = emptyList()
-    private var last: List<String>? = null
-    val ids: Set<String> get() = on.keys
+    private var last: String? = null
+    val ids: Set<String> by derivedStateOf { on.values.flatMapTo(HashSet()) { it } }
     val none get() = on.isEmpty()
-    val size get() = on.size
-    fun has(l: List<String>) = l.isNotEmpty() && on.isNotEmpty() && l.all { it in on }
+    val size get() = ids.size
+    /** La única serie, colección o autor que está marcada. */
+    val group get() = on.keys.singleOrNull()?.let { k -> groups.firstOrNull { rowOf(it) == k } }
+    private fun keys() = all.mapIndexed { i, l -> (groups.getOrNull(i)?.let(::rowOf) ?: l.firstOrNull().orEmpty()) to l }
+    val full get() = all.isNotEmpty() && keys().all { it.first in on }
+    fun has(l: List<String>, key: String = l.firstOrNull().orEmpty()) = key in on
     fun clear() { on.clear(); last = null }
-    fun toggle(l: List<String>) { if (has(l)) l.forEach(on::remove) else { l.forEach { on[it] = Unit }; last = l } }
+    fun toggle(l: List<String>, key: String = l.first()) { if (key in on) on.remove(key) else { on[key] = l; last = key } }
     /** Mantener pulsado otra vez marca también lo que queda en medio. */
-    fun hold(l: List<String>) {
-        val a = last?.takeIf { !none }?.let { x -> all.indexOf(x) } ?: -1; val b = all.indexOf(l)
-        if (a < 0 || b < 0 || a == b) toggle(l) else { for (x in all.subList(minOf(a, b), maxOf(a, b) + 1)) x.forEach { on[it] = Unit }; last = l }
+    fun hold(l: List<String>, key: String = l.first()) {
+        val rows = keys(); val a = last?.takeIf { !none }?.let { x -> rows.indexOfFirst { it.first == x } } ?: -1; val b = rows.indexOfFirst { it.first == key }
+        if (a < 0 || b < 0 || a == b) toggle(l, key) else { for ((k, x) in rows.subList(minOf(a, b), maxOf(a, b) + 1)) on[k] = x; last = key }
     }
-    fun every() { val l = all.flatten(); if (l.all { it in on }) clear() else l.forEach { on[it] = Unit } }
+    fun every() { if (full) clear() else for ((k, x) in keys()) on[k] = x }
 }
+fun rowOf(group: String) = "g:$group"
 
 /** Una fila o una carátula que se puede marcar. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Modifier.pick(s: Estado, ids: List<String>, /** Además, se puede arrastrar. */ o: Orden? = null, onOpen: () -> Unit): Modifier {
-    val on = s.picked.has(ids); val c = pal.amber; val tap = { if (s.picked.none) onOpen() else s.picked.toggle(ids) }
-    val touch = if (o == null) combinedClickable(onLongClickLabel = "Seleccionar", onLongClick = { s.picked.hold(ids) }, onClick = tap) else {
+fun Modifier.pick(s: Estado, ids: List<String>, /** Además, se puede arrastrar. */ o: Orden? = null, key: String = ids[0], onOpen: () -> Unit): Modifier {
+    val on = s.picked.has(ids, key); val c = pal.amber; val tap = { if (s.picked.none) onOpen() else s.picked.toggle(ids, key) }
+    val touch = if (o == null) combinedClickable(onLongClickLabel = "Seleccionar", onLongClick = { s.picked.hold(ids, key) }, onClick = tap) else {
         val slop = LocalViewConfiguration.current.touchSlop; val buzz = LocalHapticFeedback.current; val id = ids[0]
         // el arrastre va por dentro: se queda con el dedo al levantarlo, y así no cuenta también como un toque
         clickable(onClick = tap).semantics { onLongClick("Seleccionar") { s.picked.hold(ids); true }; customActions = listOf(CustomAccessibilityAction("Subir en la serie") { o.step(id, -1) }, CustomAccessibilityAction("Bajar en la serie") { o.step(id, 1) }) }
@@ -94,7 +100,7 @@ fun PickBar(s: Estado, sec: Sec) {
         HorizontalDivider(color = pal.line)
         Row(Modifier.padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn("close", "Quitar la selección") { s.picked.clear() }; Text(few(s.picked.size, "seleccionado", "seleccionados"), Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.SemiBold)
-            TextButton({ s.picked.every() }) { Text(if (s.picked.has(s.picked.all.flatten())) "Ninguno" else "Todos") }
+            TextButton({ s.picked.every() }) { Text(if (s.picked.full) "Ninguno" else "Todos") }
         }
         val top = s.trail.lastOrNull()
         Chips { when { sec.view == null -> BookActions(s, sec); top is EnFuente -> SourceActions(s, top); top == null && s.tab == "list" -> MangaActions(s); top == null && s.tab == "here" -> HereActions(s); top == null && s.tab == "news" -> NewsActions(s) } }
