@@ -60,7 +60,8 @@ fun groupsOf(l: List<Item>, sec: Sec, q: String, sort: String, flip: Boolean): L
 fun suggest(name: String): List<String> {
     val words = fold(name).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 3 || it == "pi" || it == "tv" || it == "adn" }
     fun near(a: String, b: String) = if (a == b) 3 else if (minOf(a.length, b.length) >= 5 && a.take(5) == b.take(5)) 1 else 0
-    return SYMBOLS.map { (id, x) -> val own = (fold(x.name) + " " + x.words).split(' ').filter { it.length > 1 }; id to words.sumOf { w -> own.maxOf { near(w, it) } } }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
+    // su nombre y la primera palabra dicen lo que es; las demás, con qué más pega
+    return SYMBOLS.map { (id, x) -> val main = fold(x.name).split(' ') + x.words.substringBefore(' '); val more = x.words.split(' '); id to words.sumOf { w -> maxOf(main.maxOf { near(w, it) * 4 }, more.maxOf { near(w, it) * 3 }) } }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
 }
 
 @Composable

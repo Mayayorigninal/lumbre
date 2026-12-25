@@ -228,9 +228,9 @@ def quiet(limit=60):
     """Espera a que el emulador deje de trabajar por su cuenta; si no, se mediría a los servicios de Google."""
     end = time.time() + limit
     while time.time() < end:
-        a = [int(x) for x in sh('head -1 /proc/stat').split()[1:9]]
+        a = [int(x) for x in until(lambda: sh('head -1 /proc/stat', check=False), 20).split()[1:9]]
         time.sleep(4)
-        b = [int(x) for x in sh('head -1 /proc/stat').split()[1:9]]
+        b = [int(x) for x in until(lambda: sh('head -1 /proc/stat', check=False), 20).split()[1:9]]
         d = [y - x for x, y in zip(a, b)]
         if d[3] + d[4] > .85 * sum(d):
             return True

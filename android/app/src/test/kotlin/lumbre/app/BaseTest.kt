@@ -184,7 +184,7 @@ class BaseTest {
         c.drop(setOf("9:/q#/1")); assertEquals(listOf("Dos"), c.list.map { it.name }); c.clear(); assertEquals(0, Cola(app, app.manga).list.size); assertNull(c.paused)
     }
     @Test fun `cada coleccion recibe un simbolo que le va`() {
-        for ((name, id) in listOf("Química" to "atom", "Biología 2" to "dna", "Recetas de cocina" to "chef-hat", "MATEMÁTICAS" to "calculator", "Novela negra" to "fingerprint-pattern", "Programación" to "code", "Viajes" to "plane", "Poesía" to "feather")) assertEquals(name, id, lumbre.app.ui.suggest(name).first())
+        for ((name, id) in listOf("Química" to "atom", "Biología 2" to "dna", "Recetas de cocina" to "chef-hat", "MATEMÁTICAS" to "calculator", "Novela negra" to "fingerprint-pattern", "Programación" to "code", "Viajes" to "plane", "Historia" to "landmark", "Terror" to "skull", "Romance" to "heart", "Música" to "music", "Derecho" to "scale", "Física" to "atom", "Economía" to "coins", "Poesía" to "feather")) assertEquals(name, id, lumbre.app.ui.suggest(name).first())
         for (name in listOf("", "Xyz", "La de mi tía", "2024")) assertEquals(name, emptyList<String>(), lumbre.app.ui.suggest(name))
         // todos se pueden dibujar
         for (id in lumbre.app.ui.SYMBOLS.keys) lumbre.app.ui.iconOf("s:$id"); for (n in lumbre.app.ui.ICONS.keys) lumbre.app.ui.iconOf(n)
