@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 class FichasTest {
     @Test fun `el mismo autor escrito distinto`() {
         for ((x, y) in listOf("Gabriel García Márquez" to "Gabriel Garcia Marquez", "Gabriel García Márquez" to "G. García Márquez", "J. R. R. Tolkien" to "John Ronald Reuel Tolkien", "J.R.R. Tolkien" to "J. R. R. Tolkien", "Miguel de Cervantes" to "Cervantes, Miguel", "Gabriel García" to "Gabriel García Márquez")) { assertTrue(samePerson(x, y), "$x / $y"); assertTrue(samePerson(y, x)) }
-        for ((x, y) in listOf("Isabel Allende" to "Salvador Allende", "Ana María Matute" to "Ana Matute López", "Cervantes" to "Miguel de Cervantes", "J. K. Rowling" to "J. R. R. Tolkien", "Alejandro Dumas" to "Alejandro Casona", "" to "")) assertEquals(false, samePerson(x, y), "$x / $y")
+        for ((x, y) in listOf("Isabel Allende" to "Salvador Allende", "Ana María Matute" to "Ana Matute López", "Cervantes" to "Miguel de Cervantes", "J. K. Rowling" to "J. R. R. Tolkien", "Alejandro Dumas" to "Alejandro Casona", "Autor 1" to "Autor 10", "Grupo 3" to "Grupo 4", "" to "")) assertEquals(false, samePerson(x, y), "$x / $y")
         assertEquals(listOf("GM", "JT", "MC", "H", "?"), listOf("Gabriel García Márquez", "J. R. R. Tolkien", "Miguel de Cervantes", "Homero", "—").map(::initials))
     }
     @Test fun nadie() {

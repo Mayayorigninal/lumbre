@@ -1210,7 +1210,8 @@ def choose_books(seed):
     section('Series'); time.sleep(1); tap('Mi serie', exact=True); time.sleep(1); shot('141b-serie')
     in_order = lambda: list(dict.fromkeys(t for t, x, y in sorted(screen(), key=lambda e: (e[2], e[1])) if t in names))
     was = in_order(); a, b = see(was[0], 5, True), see(was[1], 5, True); ok(len(was) == 2, 'la serie enseña sus dos libros', seen())
-    drop = lambda: sh(f'input draganddrop {a[0]} {a[1]} {b[0]} {b[1] + 120} 1500')
+    # pulsar de verdad un rato antes de mover: con el emulador lento, «draganddrop» se adelanta a la pulsación larga
+    drop = lambda: sh('; '.join([f'input motionevent DOWN {a[0]} {a[1]}', 'sleep 1'] + [f'input motionevent MOVE {a[0]} {a[1] + (b[1] + 120 - a[1]) * i // 8}' for i in range(1, 9)] + [f'input motionevent UP {b[0]} {b[1] + 120}']))
     drop(); time.sleep(1); shot('141c-arrastrado'); tap('Deshacer', exact=True); time.sleep(2); ok(in_order() == was, 'arrastrar se puede deshacer', in_order())
     drop(); time.sleep(2); ok(in_order() == was[::-1], 'un libro se queda donde se suelta', (was, in_order())); pos = {n: by()[n].get('seriesPos') for n in names}; ok(all(pos.values()) and float(pos[was[1]]) < float(pos[was[0]]), 'y se guarda', pos)
     ok(not see('seleccionado', 1), 'sin quedar marcado', seen()); was = in_order()
@@ -1300,7 +1301,7 @@ def veiled(seed):
             section(name); time.sleep(1.5); l = [t for t, *_ in screen()]
             if name == 'Formatos': tap('CBZ', exact=True); time.sleep(1); l += [t for t, *_ in screen()]  # dentro del formato, los no ocultos
             if name == 'Autores':  # lo de prueba queda al final
-                for _ in range(6): sh('input swipe 500 1900 500 400 80')
+                for _ in range(14): sh('input swipe 500 1900 500 400 80')
                 time.sleep(1); l += [t for t, *_ in screen()]
             if name == 'Descargas': tap('Buscar', exact=True); sh("input text 'afiro'"); time.sleep(1.5); l += [t for t, *_ in screen()]; sh('input keyevent 4 4')
             if hit := {t for t in l if any(w in t.lower() for w in words)}: out[name] = sorted(hit)[:4]
@@ -1363,7 +1364,7 @@ def marks(seed):
     ok(see('¿Este símbolo para', 8) and see('Átomo', 2, True), 'propone el átomo para «Quimica»', seen()); shot('190-propuesta'); tap('Usar', exact=True); time.sleep(1); ok(mark('cols', 'Quimica').get('icon') == 'atom', 'y lo pone', mark('cols', 'Quimica')); tap('Cerrar', exact=True)
     if see('seleccionado', 2): sh('input keyevent 4'); time.sleep(1)
     view = lambda: next((r['value'].get('view') for r in rec('prefs') if r['id'] == 'app'), None); books = view()
-    for sec, name in (('Colecciones', 'Quimica'), ('Autores', by()[names[0]]['author'])):
+    for sec, name in (('Colecciones', 'Quimica'), ('Autores', 'Autor 1')):
         section(sec); time.sleep(1); shot(f'191-{sec}')
         for how in ('Completa', 'Miniaturas', 'Cuadrícula', 'Breve'):
             tap('Ver y ordenar', exact=True); tap(how, exact=True); time.sleep(1.5); shot(f'191-{sec}-{how}'); l = seen()
@@ -1406,7 +1407,8 @@ def hold(name):
 def pick_chip(name):
     """Un botón de la barra de selección, que se desliza."""
     for _ in range(6):
-        at = [(x, y) for t, x, y in screen() if t == name and 0 < x < 1080]
+        l = screen(); bar = [y for t, _, y in l if 'seleccionado' in t][-1:]  # los libros de la lista tienen botones que se llaman igual
+        at = [(x, y) for t, x, y in l if t == name and 0 < x < 1080 and (not bar or y > bar[0])]
         if at:
             sh(f'input tap {at[-1][0]} {at[-1][1]}'); time.sleep(1.2)
             return

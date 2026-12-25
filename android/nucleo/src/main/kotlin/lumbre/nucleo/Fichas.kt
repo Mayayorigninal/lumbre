@@ -199,7 +199,7 @@ fun samePerson(a: String, b: String): Boolean {
     val left = more.toMutableList(); var whole = 0
     // primero las palabras enteras; luego, las iniciales con lo que quede
     val rest = less.filter { w -> if (w.length > 1 && left.remove(w)) { whole++; false } else true }
-    return whole > 0 && rest.all { w -> val i = left.indexOfFirst { it[0] == w[0] && (it.length == 1 || w.length == 1) }; if (i >= 0) left.removeAt(i); i >= 0 }
+    return whole > 0 && rest.all { w -> val i = left.indexOfFirst { w[0].isLetter() && it[0] == w[0] && (it.length == 1 || w.length == 1) }; if (i >= 0) left.removeAt(i); i >= 0 }
 }
 private val LINKS = setOf("de", "del", "la", "las", "los", "y", "van", "von", "der", "da", "do", "dos")
 /** Las letras de un autor sin foto: la del nombre y la del último apellido. */
